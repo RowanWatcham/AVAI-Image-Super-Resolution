@@ -13,6 +13,7 @@ import torch
 
 loss_fn = lpips.LPIPS(net='alex')
 
+# Compare super-resolution output to high-resolution ground truth
 def evaluate(hr, sr):
 
     psnr = peak_signal_noise_ratio(
