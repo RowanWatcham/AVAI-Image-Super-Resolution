@@ -3,9 +3,8 @@ For the evaluation quality metrics including PSNR,
 SSIM, and LPIPS are required to be employed.
 """
 
-
 from skimage.metrics import (
-    peak_signal_noise_ratio,
+peak_signal_noise_ratio,
     structural_similarity
 )
 import lpips
