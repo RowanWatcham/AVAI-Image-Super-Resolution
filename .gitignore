@@ -6,6 +6,7 @@
 /data/
 baseline.py
 /results/
+/bicubic_results/
 
 # User-specific files
 *.rsuser
