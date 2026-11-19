@@ -4,8 +4,8 @@
 ## Get latest from https://github.com/github/gitignore/blob/main/VisualStudio.gitignore
 
 /data/
-test.py
-dip_sr.png
+baseline.py
+/results/
 
 # User-specific files
 *.rsuser

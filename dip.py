@@ -10,10 +10,9 @@ from utils.common_utils import (
     get_params,
     optimize,
     np_to_torch,
-    torch_to_np,
+    torch_to_np
 )
 
-from utils.dataset import get_image_pairs, load_pair
 from utils.evaluation import evaluate
 
 
@@ -21,39 +20,38 @@ device = torch.device(
     "cuda" if torch.cuda.is_available() else "cpu"
 )
 
-# Load dataset
-hr_dir = "data/DIV2K_valid_HR"
-lr_dir = "data/DIV2K_valid_LR_x8"
-
-pairs = get_image_pairs(hr_dir, lr_dir, scale=8)
-hr, lr = load_pair(*pairs[0])
 
 def run_dip(
     hr,
     lr,
-    num_iter=500,
+    num_iter=4000,
     learning_rate=0.01,
     reg_noise_std=0.05,
-    seed=42
+    seed=42,
+    checkpoint_iterations=(100, 2000, 4000)
 ):
+
+    # Set random seed
     torch.manual_seed(seed)
 
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
     height, width = hr.shape[1:]
+
     print("HR shape:", hr.shape)
     print("LR shape:", lr.shape)
 
     # Pad to sizes divisible by 32 (2^5) as there will be 5 rounds of downsampling
-    input_height = ((height + 32 - 1) // 32) * 32
-    input_width = ((width + 32 - 1) // 32) * 32
+    input_height = ((height + 31) // 32) * 32
+    input_width = ((width + 31) // 32) * 32
 
-    #training parameters
+    # Training parameters
     OPTIMIZER='adam'
     # OPTIMIZER='LBFGS'
     input_depth = 32
 
+    # Initialise Skip Network
     net = skip(
         num_input_channels=input_depth,
         num_output_channels=3,
@@ -64,37 +62,44 @@ def run_dip(
         pad='reflection'
     ).to(device)
 
-
-    # Generate random noisy input
+    # Generate random input
     net_input = get_noise(
         input_depth,
         'noise',
         (input_height, input_width)
     ).to(device)
 
-
-    lr_tensor = np_to_torch(lr).to(device)
-
     net_input_saved = net_input.detach().clone()
     noise = net_input.detach().clone()
+
+    # LR image
+    lr_tensor = np_to_torch(lr).to(device)
 
     # Loss
     mse = nn.MSELoss()
 
-    i = 0
+    # Checkpoints
+    checkpoint_iterations = set(checkpoint_iterations)
+    checkpoint_outputs = {}
 
     i = 0
 
+    # Training closure
     def closure():
 
         nonlocal i, net_input
 
+        # Input noise regularisation (from lab)
         if reg_noise_std > 0:
             net_input = net_input_saved + (noise.normal_() * reg_noise_std)
 
+        # Generate HR reconstruction
         out = net(net_input)
+
+        # Remove extra padded pixels
         out = out[:, :, :height, :width]
 
+        # Downsample HR reconstruction
         out_lr = F.interpolate(
             out,
             size=lr_tensor.shape[-2:],
@@ -103,16 +108,27 @@ def run_dip(
             antialias=True
         )
 
+        # Super-resolution loss
         total_loss = mse(out_lr, lr_tensor)
+
         total_loss.backward()
 
+        # Save intermediate reconstructions
+        if i in checkpoint_iterations and i < num_iter:
+
+            with torch.no_grad():
+                checkpoint_out = net(net_input_saved)
+                checkpoint_out = checkpoint_out[:, :, :height, :width]
+
+            checkpoint_outputs[i] = torch_to_np(checkpoint_out)
+
+        # Print training progress
         if i % 100 == 0:
             print('Iteration:', i, 'Loss:', total_loss.item())
 
         i += 1
 
         return total_loss
-
 
     # Optimisation
     parameters = get_params(
@@ -129,22 +145,33 @@ def run_dip(
         num_iter
     )
 
-    # Generate reconstructed HR image
+    # Final reconstruction using original input
     with torch.no_grad():
         out = net(net_input_saved)
-        out = out[:, :, :height, :width] # Remove the padding
+        out = out[:, :, :height, :width]
 
-    sr = torch_to_np(out)
+    checkpoint_outputs[num_iter] = torch_to_np(out)
 
-    print("SR shape:", sr.shape)
+    # Evaluate all checkpoints
+    checkpoint_results = {}
 
+    for iteration, sr in checkpoint_outputs.items():
 
-    # Evaluation
-    psnr, ssim, lpips_score = evaluate(
-        hr.transpose(1, 2, 0),
-        sr.transpose(1, 2, 0)
-    )
+        psnr, ssim, lpips_score = evaluate(
+            hr.transpose(1, 2, 0),
+            sr.transpose(1, 2, 0)
+        )
 
-    print("\nDIP Super-Resolution Results")
+        checkpoint_results[iteration] = {
+            "sr": sr,
+            "psnr": psnr,
+            "ssim": ssim,
+            "lpips": lpips_score
+        }
 
-    return sr, psnr, ssim, lpips_score
+        print(f"\nDIP Results - Iteration {iteration}")
+        print("PSNR:", psnr)
+        print("SSIM:", ssim)
+        print("LPIPS:", lpips_score)
+
+    return checkpoint_results
