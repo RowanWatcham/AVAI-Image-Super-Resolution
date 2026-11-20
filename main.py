@@ -9,8 +9,7 @@ import numpy as np
 import pandas as pd
 
 from utils.dataset import get_image_pairs, load_pair
-from utils.common_utils import np_to_pil, get_noisy_image
-
+from utils.common_utils import np_to_pil, get_noisy_image, downsample_image
 
 from dip import run_dip
 from inr import run_inr
@@ -33,9 +32,19 @@ parser.add_argument(
     help="Noise condition"
 )
 
+parser.add_argument(
+    "--downscale",
+    type=int,
+    choices=[1, 2],
+    default=1,
+    help="Additional downscaling factor"
+)
+
 args = parser.parse_args()
 
 methods = ["dip", "inr"] if args.method == "both" else [args.method]
+downscale = args.downscale
+scale = 8 * downscale
 
 
 hr_dir = "data/DIV2K_valid_HR"
@@ -43,7 +52,6 @@ lr_dir = "data/DIV2K_valid_LR_x8"
 
 pairs = get_image_pairs(hr_dir, lr_dir, scale=8)
 
-# TODO: Could make this more continuous for more results
 noise_levels = {
     "clean": 0.0,
     "low": 0.01,
@@ -55,7 +63,7 @@ selected_noise_levels = (
     else {args.noise: noise_levels[args.noise]}
 )
 
-selected_pairs = pairs[:1]
+selected_pairs = pairs[3:6]
 
 # seed = random.randint(0, 2**32 - 1)
 seed = 42
@@ -68,17 +76,17 @@ for method in methods:
     if method == "dip":
 
         experiments = [
-            {"iterations": 1000, "lr": 0.01, "noise": 0.0},
+            # {"iterations": 1000, "lr": 0.01, "noise": 0.0},
             # {"iterations": 2000, "lr": 0.01, "noise": 0.0},
-            # {"iterations": 4000, "lr": 0.01, "noise": 0.0},
+            {"iterations": 1000, "lr": 0.01, "noise": 0.0},
         ]
 
     elif method == "inr":
 
         experiments = [
-            {"iterations": 1000, "lr": 1e-4, "hidden_features": 256, "hidden_layers": 3},
+            # {"iterations": 1000, "lr": 1e-4, "hidden_features": 256, "hidden_layers": 3},
             # {"iterations": 2000, "lr": 1e-4, "hidden_features": 256, "hidden_layers": 3},
-            # {"iterations": 4000, "lr": 1e-4, "hidden_features": 256, "hidden_layers": 3},
+            {"iterations": 1000, "lr": 1e-4, "hidden_features": 256, "hidden_layers": 3},
         ]
 
 
@@ -141,6 +149,12 @@ for method in methods:
 
         # Load HR and LR images
         hr, lr = load_pair(hr_path, lr_path)
+
+        if downscale > 1:
+            lr_pil = np_to_pil(lr)
+            lr_pil = downsample_image(lr_pil, factor=downscale)
+            lr = np.array(lr_pil).astype("float32") / 255.0
+            lr = lr.transpose(2, 0, 1)
 
         for noise_name, sigma in selected_noise_levels.items():
 
@@ -205,6 +219,7 @@ for method in methods:
                             "Iterations": iteration,
                             "Learning_Rate": learning_rate,
                             "Seed": seed,
+                            "scale": scale,
                             "PSNR": psnr,
                             "SSIM": ssim,
                             "LPIPS": lpips_score,
@@ -265,6 +280,7 @@ for method in methods:
                         "Hidden_Features": hidden_features,
                         "Hidden_Layers": hidden_layers,
                         "Seed": seed,
+                        "scale": scale,
                         "PSNR": psnr,
                         "SSIM": ssim,
                         "LPIPS": lpips_score,
