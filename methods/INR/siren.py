@@ -114,3 +114,12 @@ def get_mgrid(sidelen1,sidelen2, dim=2):
     mgrid = mgrid.reshape(-1, dim)
 
     return mgrid
+
+def get_pixel_grid(height, width):
+    '''Generates a flattened (height*width, 2) grid of pixel-centre coordinates.'''
+    # Pixel centering improves PSNR slightly
+    half = max(height, width) / 2
+    ys = (torch.arange(height) + 0.5 - height / 2) / half
+    xs = (torch.arange(width) + 0.5 - width / 2) / half
+    grid = torch.stack(torch.meshgrid(ys, xs, indexing='ij'), dim=-1)
+    return grid.reshape(-1, 2)

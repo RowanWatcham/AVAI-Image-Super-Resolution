@@ -31,15 +31,7 @@ def run_dip(
     seed=42,
     checkpoint_iterations=(1000, 2000),
     channels=128,
-    use_amp=False
 ):
-    """
-    channels: width of the skip network (128 in the DIP paper). Lower it
-        (e.g. 48) to fit full-size images in GPU memory.
-    use_amp: run the network forward pass in bfloat16 mixed precision,
-        roughly halving activation memory.
-    """
-
     # Set random seed
     torch.manual_seed(seed)
 
@@ -85,15 +77,10 @@ def run_dip(
 
     # Loss and optimiser
     mse = nn.MSELoss()
-    optimizer = torch.optim.Adam(
-        net.parameters(),
-        lr=learning_rate
-    )
+    optimizer = torch.optim.Adam(net.parameters(), lr=learning_rate)
 
     # Checkpoints
-    checkpoint_iterations = sorted(
-        set(checkpoint_iterations) | {num_iter}
-    )
+    checkpoint_iterations = sorted(set(checkpoint_iterations) | {num_iter})
 
     checkpoint_iterations = [
         iteration for iteration in checkpoint_iterations
@@ -122,12 +109,7 @@ def run_dip(
             net_input = net_input_saved
 
         # Generate HR reconstruction
-        with torch.autocast(
-            device_type=device.type,
-            dtype=torch.bfloat16,
-            enabled=use_amp
-        ):
-            out = net(net_input)
+        out = net(net_input)
 
         # Loss in float32 for precision
         out = out.float()
@@ -165,11 +147,7 @@ def run_dip(
                 torch.cuda.synchronize()
             checkpoint_times[iteration] = time.perf_counter() - start_time
 
-            with torch.no_grad(), torch.autocast(
-                device_type=device.type,
-                dtype=torch.bfloat16,
-                enabled=use_amp
-            ):
+            with torch.no_grad():
                 checkpoint_out = net(net_input_saved).float()
                 checkpoint_out = checkpoint_out[:, :, :height, :width]
 

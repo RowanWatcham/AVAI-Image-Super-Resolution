@@ -102,9 +102,9 @@ for method in methods:
 
         experiments = [
             # Learning rate experiments
-            {"iterations": 2000, "lr": 0.00005, "hidden_features": 256, "hidden_layers": 3},
-            {"iterations": 2000, "lr": 0.0001,  "hidden_features": 256, "hidden_layers": 3},
-            {"iterations": 2000, "lr": 0.0005,  "hidden_features": 256, "hidden_layers": 3},
+            # {"iterations": 2000, "lr": 0.00005, "hidden_features": 256, "hidden_layers": 3},
+            # {"iterations": 2000, "lr": 0.0001,  "hidden_features": 256, "hidden_layers": 3},
+            # {"iterations": 2000, "lr": 0.0005,  "hidden_features": 256, "hidden_layers": 3},
 
             # Iteration experiments
             {"iterations": 1000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
@@ -112,8 +112,8 @@ for method in methods:
             {"iterations": 4000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
 
             # Hidden feature experiments
-            {"iterations": 2000, "lr": 0.0001, "hidden_features": 128, "hidden_layers": 3},
-            {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
+            # {"iterations": 2000, "lr": 0.0001, "hidden_features": 128, "hidden_layers": 3},
+            # {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
         ]
 
 
@@ -317,10 +317,7 @@ for method in methods:
         # Save results after each image
         df = pd.DataFrame(results)
 
-        df.to_csv(
-            os.path.join(metrics_dir, f"{method}_results.csv"),
-            index=False
-        )
+        df.to_csv(os.path.join(metrics_dir, f"{method}_results.csv"), index=False)
 
 
     # Calculate average results
