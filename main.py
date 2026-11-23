@@ -40,7 +40,7 @@ parser.add_argument(
     help="Additional downscaling factor"
 )
 parser.add_argument(
-    "--crop_size",
+    "--crop-size",
     type=int,
     default=0,
     help="Crop size (0 means use full image)"
@@ -69,7 +69,7 @@ selected_noise_levels = (
     else {args.noise: noise_levels[args.noise]}
 )
 
-selected_pairs = pairs[3:6]
+selected_pairs = pairs[:1]
 
 # seed = random.randint(0, 2**32 - 1)
 seed = 42
@@ -185,6 +185,9 @@ for method in methods:
 
         hr, lr = crop_pair(hr, lr, args.crop_size, scale)
 
+        np_to_pil(hr).save(os.path.join(images_dir, f"{image_name}_hr.png"))
+        np_to_pil(lr).save(os.path.join(images_dir, f"{image_name}_lr.png"))
+
         for noise_name, sigma in selected_noise_levels.items():
 
             if sigma == 0:
@@ -206,8 +209,6 @@ for method in methods:
                     print("Checkpoints:", checkpoints)
                     print("-----------------------------------")
 
-                    start_time = time.time()
-
                     checkpoint_results = run_dip(
                         hr,
                         noisy_lr,
@@ -218,8 +219,6 @@ for method in methods:
                         checkpoint_iterations=checkpoints
                     )
 
-                    runtime = time.time() - start_time
-
                     for iteration in checkpoints:
 
                         result = checkpoint_results[iteration]
@@ -228,6 +227,7 @@ for method in methods:
                         psnr = result["psnr"]
                         ssim = result["ssim"]
                         lpips_score = result["lpips"]
+                        checkpoint_time = result["time"]
 
                         image_filename = (
                             f"{image_name}_"
@@ -237,7 +237,6 @@ for method in methods:
                             f"noise{noise_std}.png"
                         )
 
-                        np_to_pil(hr).save(os.path.join(images_dir, "hr_"+image_filename))
                         np_to_pil(sr).save(os.path.join(images_dir, image_filename))
 
                         results.append({
@@ -252,7 +251,7 @@ for method in methods:
                             "PSNR": psnr,
                             "SSIM": ssim,
                             "LPIPS": lpips_score,
-                            "Run_Runtime_seconds": runtime
+                            "Runtime_seconds": checkpoint_time,
                         })
 
             elif method == "inr":
@@ -296,7 +295,6 @@ for method in methods:
                         f"layers{hidden_layers}.png"
                     )
 
-                    np_to_pil(hr).save(os.path.join(images_dir, "hr_"+image_filename))
                     np_to_pil(sr).save(os.path.join(images_dir, image_filename))
 
                     results.append({
@@ -313,7 +311,7 @@ for method in methods:
                         "PSNR": psnr,
                         "SSIM": ssim,
                         "LPIPS": lpips_score,
-                        "Run_Runtime_seconds": runtime
+                        "Runtime_seconds": runtime
                     })
 
         # Save results after each image
@@ -329,22 +327,15 @@ for method in methods:
     df = pd.DataFrame(results)
 
     if method == "dip":
-        group_columns = [
-            "Noise_Level", "Iterations", "Learning_Rate", "Noise_Std"
-        ]
+        group_columns = ["Noise_Level", "Iterations", "Learning_Rate", "Noise_Std"]
     else:
-        group_columns = [
-            "Noise_Level", "Iterations", "Learning_Rate",
-            "Hidden_Features", "Hidden_Layers", "Noise_Std"
-        ]
+        group_columns = ["Noise_Level", "Iterations", "Learning_Rate", "Hidden_Features", "Hidden_Layers", "Noise_Std"]
 
     summary = df.groupby(group_columns)[
-        ["PSNR", "SSIM", "LPIPS", "Run_Runtime_seconds"]
+        ["PSNR", "SSIM", "LPIPS", "Runtime_seconds"]
     ].agg(["mean", "std"])
 
-    summary.to_csv(
-        os.path.join(metrics_dir, f"{method}_summary.csv")
-    )
+    summary.to_csv(os.path.join(metrics_dir, f"{method}_summary.csv"))
 
     print("\n===================================")
     print(f"{method.upper()} EXPERIMENT SUMMARY")

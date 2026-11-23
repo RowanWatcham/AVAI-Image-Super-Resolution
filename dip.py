@@ -1,9 +1,12 @@
+import time
+import warnings
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from methods.DIP.skip import skip
+from methods.DIP.get_net import get_net
 
 from utils.common_utils import (
     get_noise,
@@ -26,8 +29,16 @@ def run_dip(
     learning_rate=0.005,
     reg_noise_std=0.03,
     seed=42,
-    checkpoint_iterations=(1000, 2000)
+    checkpoint_iterations=(1000, 2000),
+    channels=128,
+    use_amp=False
 ):
+    """
+    channels: width of the skip network (128 in the DIP paper). Lower it
+        (e.g. 48) to fit full-size images in GPU memory.
+    use_amp: run the network forward pass in bfloat16 mixed precision,
+        roughly halving activation memory.
+    """
 
     # Set random seed
     torch.manual_seed(seed)
@@ -35,41 +46,29 @@ def run_dip(
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
-    # Check image dimensions
-    if hr.ndim != 3 or lr.ndim != 3:
-        raise ValueError("HR and LR images must have shape (C, H, W).")
-
-    if hr.shape[0] != 3 or lr.shape[0] != 3:
-        raise ValueError("HR and LR images must have 3 colour channels.")
-
-    # Check image value ranges
-    if hr.min() < 0 or hr.max() > 1:
-        raise ValueError("HR image must have values in [0, 1].")
-
-    if lr.min() < 0 or lr.max() > 1:
-        raise ValueError("LR image must have values in [0, 1].")
+    # Use float32 NumPy arrays so dtypes match the (float32) network
+    hr = np.asarray(hr, dtype=np.float32)
+    lr = np.asarray(lr, dtype=np.float32)
 
     height, width = hr.shape[1:]
 
     print("HR shape:", hr.shape)
     print("LR shape:", lr.shape)
 
-    # Pad to dimensions divisible by 32
+    # The network input noise must have dimensions divisible by 32
+    # (num_scales=5 -> 2**5). The output is cropped back to the HR size.
     input_height = ((height + 31) // 32) * 32
     input_width = ((width + 31) // 32) * 32
 
     input_depth = 32
 
-    # Initialise Skip Network
-    net = skip(
-        num_input_channels=input_depth,
-        num_output_channels=3,
-        num_channels_down=[16, 32, 64, 128, 128],
-        num_channels_up=[16, 32, 64, 128, 128],
-        num_channels_skip=[4, 4, 4, 4, 4],
-        upsample_mode='bilinear',
-        pad='reflection'
-    ).to(device)
+    # Initialise Skip Network (and move it to the same device as the data)
+    net = get_net(input_depth, 'skip', 'reflection',
+                  skip_n33d=channels,
+                  skip_n33u=channels,
+                  skip_n11=4,
+                  num_scales=5,
+                  upsample_mode='bilinear').to(device)
 
     # Generate fixed random input
     net_input_saved = get_noise(
@@ -102,9 +101,13 @@ def run_dip(
     ]
 
     checkpoint_outputs = {}
+    checkpoint_times = {}
 
-    # Training
     net.train()
+
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    start_time = time.perf_counter()
 
     for iteration in range(1, num_iter + 1):
 
@@ -119,12 +122,20 @@ def run_dip(
             net_input = net_input_saved
 
         # Generate HR reconstruction
-        out = net(net_input)
+        with torch.autocast(
+            device_type=device.type,
+            dtype=torch.bfloat16,
+            enabled=use_amp
+        ):
+            out = net(net_input)
+
+        # Loss in float32 for precision
+        out = out.float()
 
         # Remove padded pixels
         out = out[:, :, :height, :width]
 
-        # Downsample HR reconstruction to LR resolution
+        # Downsample HR reconstruction to LR resolution.
         out_lr = F.interpolate(
             out,
             size=lr_tensor.shape[-2:],
@@ -149,20 +160,24 @@ def run_dip(
         # Save checkpoint reconstruction
         if iteration in checkpoint_iterations:
 
-            net.eval()
+            # Training time to reach this iteration
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            checkpoint_times[iteration] = time.perf_counter() - start_time
 
-            with torch.no_grad():
-                checkpoint_out = net(net_input_saved)
+            with torch.no_grad(), torch.autocast(
+                device_type=device.type,
+                dtype=torch.bfloat16,
+                enabled=use_amp
+            ):
+                checkpoint_out = net(net_input_saved).float()
                 checkpoint_out = checkpoint_out[:, :, :height, :width]
 
-            checkpoint_outputs[iteration] = torch_to_np(checkpoint_out)
-
-            net.train()
+            # Clip so the metrics see valid [0, 1] images
+            checkpoint_outputs[iteration] = np.clip(torch_to_np(checkpoint_out), 0.0, 1.0)
 
     # Evaluate all checkpoints
     checkpoint_results = {}
-
-    net.eval()
 
     for iteration, sr in checkpoint_outputs.items():
 
@@ -175,12 +190,14 @@ def run_dip(
             "sr": sr,
             "psnr": psnr,
             "ssim": ssim,
-            "lpips": lpips_score
+            "lpips": lpips_score,
+            "time": checkpoint_times[iteration]
         }
 
         print(f"\nDIP Results - Iteration {iteration}")
         print("PSNR:", psnr)
         print("SSIM:", ssim)
         print("LPIPS:", lpips_score)
+        print(f"Time: {checkpoint_times[iteration]:.2f}s")
 
     return checkpoint_results
