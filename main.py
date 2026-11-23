@@ -8,7 +8,7 @@ import random
 import numpy as np
 import pandas as pd
 
-from utils.dataset import get_image_pairs, load_pair
+from utils.dataset import get_image_pairs, load_pair, crop_pair
 from utils.common_utils import np_to_pil, get_noisy_image, downsample_image
 
 from dip import run_dip
@@ -38,6 +38,12 @@ parser.add_argument(
     choices=[1, 2],
     default=1,
     help="Additional downscaling factor"
+)
+parser.add_argument(
+    "--crop_size",
+    type=int,
+    default=0,
+    help="Crop size (0 means use full image)"
 )
 
 args = parser.parse_args()
@@ -76,17 +82,38 @@ for method in methods:
     if method == "dip":
 
         experiments = [
-            # {"iterations": 1000, "lr": 0.01, "noise": 0.0},
+            # Learning rate experiments
+            # {"iterations": 2000, "lr": 0.005, "noise": 0.03},
+            # {"iterations": 2000, "lr": 0.01,  "noise": 0.03},
+            # {"iterations": 2000, "lr": 0.02,  "noise": 0.03},
+
+            # Iteration experiments
+            {"iterations": 1000, "lr": 0.01, "noise": 0.03},
+            {"iterations": 2000, "lr": 0.01, "noise": 0.03},
+            {"iterations": 4000, "lr": 0.01, "noise": 0.03},
+
+            # Input regularisation noise experiments
             # {"iterations": 2000, "lr": 0.01, "noise": 0.0},
-            {"iterations": 1000, "lr": 0.01, "noise": 0.0},
+            # {"iterations": 2000, "lr": 0.01, "noise": 0.03},
+            # {"iterations": 2000, "lr": 0.01, "noise": 0.05},
         ]
 
     elif method == "inr":
 
         experiments = [
-            # {"iterations": 1000, "lr": 1e-4, "hidden_features": 256, "hidden_layers": 3},
-            # {"iterations": 2000, "lr": 1e-4, "hidden_features": 256, "hidden_layers": 3},
-            {"iterations": 1000, "lr": 1e-4, "hidden_features": 256, "hidden_layers": 3},
+            # Learning rate experiments
+            {"iterations": 2000, "lr": 0.00005, "hidden_features": 256, "hidden_layers": 3},
+            {"iterations": 2000, "lr": 0.0001,  "hidden_features": 256, "hidden_layers": 3},
+            {"iterations": 2000, "lr": 0.0005,  "hidden_features": 256, "hidden_layers": 3},
+
+            # Iteration experiments
+            {"iterations": 1000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
+            {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
+            {"iterations": 4000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
+
+            # Hidden feature experiments
+            {"iterations": 2000, "lr": 0.0001, "hidden_features": 128, "hidden_layers": 3},
+            {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
         ]
 
 
@@ -156,6 +183,8 @@ for method in methods:
             lr = np.array(lr_pil).astype("float32") / 255.0
             lr = lr.transpose(2, 0, 1)
 
+        hr, lr = crop_pair(hr, lr, args.crop_size, scale)
+
         for noise_name, sigma in selected_noise_levels.items():
 
             if sigma == 0:
@@ -208,9 +237,8 @@ for method in methods:
                             f"noise{noise_std}.png"
                         )
 
-                        np_to_pil(sr).save(
-                            os.path.join(images_dir, image_filename)
-                        )
+                        np_to_pil(hr).save(os.path.join(images_dir, "hr_"+image_filename))
+                        np_to_pil(sr).save(os.path.join(images_dir, image_filename))
 
                         results.append({
                             "Image": image_name,
@@ -220,6 +248,7 @@ for method in methods:
                             "Learning_Rate": learning_rate,
                             "Seed": seed,
                             "scale": scale,
+                            "crop_size": args.crop_size,
                             "PSNR": psnr,
                             "SSIM": ssim,
                             "LPIPS": lpips_score,
@@ -267,9 +296,8 @@ for method in methods:
                         f"layers{hidden_layers}.png"
                     )
 
-                    np_to_pil(sr).save(
-                        os.path.join(images_dir, image_filename)
-                    )
+                    np_to_pil(hr).save(os.path.join(images_dir, "hr_"+image_filename))
+                    np_to_pil(sr).save(os.path.join(images_dir, image_filename))
 
                     results.append({
                         "Image": image_name,
@@ -281,6 +309,7 @@ for method in methods:
                         "Hidden_Layers": hidden_layers,
                         "Seed": seed,
                         "scale": scale,
+                        "crop_size": args.crop_size,
                         "PSNR": psnr,
                         "SSIM": ssim,
                         "LPIPS": lpips_score,

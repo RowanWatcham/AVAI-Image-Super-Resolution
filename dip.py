@@ -7,8 +7,6 @@ from methods.DIP.skip import skip
 
 from utils.common_utils import (
     get_noise,
-    get_params,
-    optimize,
     np_to_torch,
     torch_to_np
 )
@@ -24,11 +22,11 @@ device = torch.device(
 def run_dip(
     hr,
     lr,
-    num_iter=4000,
-    learning_rate=0.01,
-    reg_noise_std=0.05,
+    num_iter=2000,
+    learning_rate=0.005,
+    reg_noise_std=0.03,
     seed=42,
-    checkpoint_iterations=(100, 2000, 4000)
+    checkpoint_iterations=(1000, 2000)
 ):
 
     # Set random seed
@@ -37,69 +35,96 @@ def run_dip(
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
+    # Check image dimensions
+    if hr.ndim != 3 or lr.ndim != 3:
+        raise ValueError("HR and LR images must have shape (C, H, W).")
+
+    if hr.shape[0] != 3 or lr.shape[0] != 3:
+        raise ValueError("HR and LR images must have 3 colour channels.")
+
+    # Check image value ranges
+    if hr.min() < 0 or hr.max() > 1:
+        raise ValueError("HR image must have values in [0, 1].")
+
+    if lr.min() < 0 or lr.max() > 1:
+        raise ValueError("LR image must have values in [0, 1].")
+
     height, width = hr.shape[1:]
 
     print("HR shape:", hr.shape)
     print("LR shape:", lr.shape)
 
-    # Pad to sizes divisible by 32 (2^5) as there will be 5 rounds of downsampling
+    # Pad to dimensions divisible by 32
     input_height = ((height + 31) // 32) * 32
     input_width = ((width + 31) // 32) * 32
 
-    # Training parameters
-    OPTIMIZER='adam'
-    # OPTIMIZER='LBFGS'
     input_depth = 32
 
     # Initialise Skip Network
     net = skip(
         num_input_channels=input_depth,
         num_output_channels=3,
-        num_channels_down=[16, 32, 64, 128, 128], # No. feature channels at each scale - Encoder
-        num_channels_up=[16, 32, 64, 128, 128],   # No. feature channels - Decoder
+        num_channels_down=[16, 32, 64, 128, 128],
+        num_channels_up=[16, 32, 64, 128, 128],
         num_channels_skip=[4, 4, 4, 4, 4],
         upsample_mode='bilinear',
         pad='reflection'
     ).to(device)
 
-    # Generate random input
-    net_input = get_noise(
+    # Generate fixed random input
+    net_input_saved = get_noise(
         input_depth,
         'noise',
         (input_height, input_width)
-    ).to(device)
-
-    net_input_saved = net_input.detach().clone()
-    noise = net_input.detach().clone()
+    ).to(device).detach()
 
     # LR image
     lr_tensor = np_to_torch(lr).to(device)
 
-    # Loss
+    if lr_tensor.ndim == 3:
+        lr_tensor = lr_tensor.unsqueeze(0)
+
+    # Loss and optimiser
     mse = nn.MSELoss()
+    optimizer = torch.optim.Adam(
+        net.parameters(),
+        lr=learning_rate
+    )
 
     # Checkpoints
-    checkpoint_iterations = set(checkpoint_iterations)
+    checkpoint_iterations = sorted(
+        set(checkpoint_iterations) | {num_iter}
+    )
+
+    checkpoint_iterations = [
+        iteration for iteration in checkpoint_iterations
+        if 0 < iteration <= num_iter
+    ]
+
     checkpoint_outputs = {}
 
-    i = 0
+    # Training
+    net.train()
 
-    # Training closure
-    def closure():
+    for iteration in range(1, num_iter + 1):
 
-        nonlocal i, net_input
+        optimizer.zero_grad(set_to_none=True)
 
-        # Input noise regularisation (from lab)
+        # Input noise regularisation
         if reg_noise_std > 0:
-            net_input = net_input_saved + (noise.normal_() * reg_noise_std)
+            net_input = net_input_saved + (
+                torch.randn_like(net_input_saved) * reg_noise_std
+            )
+        else:
+            net_input = net_input_saved
 
         # Generate HR reconstruction
         out = net(net_input)
 
-        # Remove extra padded pixels
+        # Remove padded pixels
         out = out[:, :, :height, :width]
 
-        # Downsample HR reconstruction
+        # Downsample HR reconstruction to LR resolution
         out_lr = F.interpolate(
             out,
             size=lr_tensor.shape[-2:],
@@ -108,52 +133,36 @@ def run_dip(
             antialias=True
         )
 
-        # Super-resolution loss
-        total_loss = mse(out_lr, lr_tensor)
+        # Calculate loss
+        loss = mse(out_lr, lr_tensor)
 
-        total_loss.backward()
+        loss.backward()
+        optimizer.step()
 
-        # Save intermediate reconstructions
-        if i in checkpoint_iterations and i < num_iter:
+        # Print training progress
+        if iteration % 100 == 0:
+            print(
+                f"Iteration: {iteration}, "
+                f"Loss: {loss.item():.6f}"
+            )
+
+        # Save checkpoint reconstruction
+        if iteration in checkpoint_iterations:
+
+            net.eval()
 
             with torch.no_grad():
                 checkpoint_out = net(net_input_saved)
                 checkpoint_out = checkpoint_out[:, :, :height, :width]
 
-            checkpoint_outputs[i] = torch_to_np(checkpoint_out)
+            checkpoint_outputs[iteration] = torch_to_np(checkpoint_out)
 
-        # Print training progress
-        if i % 100 == 0:
-            print('Iteration:', i, 'Loss:', total_loss.item())
-
-        i += 1
-
-        return total_loss
-
-    # Optimisation
-    parameters = get_params(
-        'net',
-        net,
-        net_input
-    )
-
-    optimize(
-        OPTIMIZER,
-        parameters,
-        closure,
-        learning_rate,
-        num_iter
-    )
-
-    # Final reconstruction using original input
-    with torch.no_grad():
-        out = net(net_input_saved)
-        out = out[:, :, :height, :width]
-
-    checkpoint_outputs[num_iter] = torch_to_np(out)
+            net.train()
 
     # Evaluate all checkpoints
     checkpoint_results = {}
+
+    net.eval()
 
     for iteration, sr in checkpoint_outputs.items():
 
