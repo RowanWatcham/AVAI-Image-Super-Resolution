@@ -1,0 +1,166 @@
+import os
+import time
+from types import SimpleNamespace
+
+import pandas as pd
+import torch
+from torch.utils.data import DataLoader
+
+from methods.EDSR.edsr import EDSR
+from methods.EDSR.trainer import Trainer
+from utils.dataset import get_image_pairs
+from utils.edsr_dataset import EDSRDataset
+from utils.evaluation import evaluate
+
+
+device = torch.device(
+    "cuda" if torch.cuda.is_available() else "cpu"
+)
+
+# Official EDSR baseline x4 weights, from the URL table in the repo's edsr.py.
+PRETRAINED_URL = "http://cv.snu.ac.kr/research/EDSR/models/edsr_baseline_x4-6b446fab.pt"
+PRETRAINED_PATH = "results/EDSR/pretrained/edsr_baseline_x4-6b446fab.pt"
+
+CHECKPOINT_DIR = "results/EDSR/checkpoints"
+
+
+def build_edsr(scale):
+    # EDSR baseline (16 residual blocks, 64 features) from the repo
+    args = SimpleNamespace(
+        n_resblocks=16,
+        n_feats=64,
+        scale=[scale],
+        rgb_range=1,
+        n_colors=3,
+        res_scale=1,
+    )
+
+    return EDSR(args).to(device)
+
+
+def load_pretrained(model):
+    # Start from the x4 model and fine-tune it for x8. Everything except the extra upsampling stage(s) is copied over
+    if not os.path.exists(PRETRAINED_PATH):
+        os.makedirs(os.path.dirname(PRETRAINED_PATH), exist_ok=True)
+        print("Downloading pretrained EDSR weights...")
+        torch.hub.download_url_to_file(PRETRAINED_URL, PRETRAINED_PATH, hash_prefix="6b446fab")
+
+    state_dict = torch.load(PRETRAINED_PATH, map_location=device, weights_only=True)
+
+    # Official model was trained on pixel values in [0, 255], I use [0, 1]
+    for name in state_dict:
+        if name.endswith("bias"):
+            state_dict[name] = state_dict[name] / 255
+
+    # strict=False skips the upsampling layers that the x4 model doesn't have
+    model.load_state_dict(state_dict, strict=False)
+
+    print("Loaded pretrained weights:", PRETRAINED_PATH)
+
+
+def train_edsr(config, downscale=1, seed=42):
+    # Train EDSR on DIV2K train, or load it if it has already been trained.
+
+    scale = 8 * downscale
+
+    torch.manual_seed(seed)
+
+    model = build_edsr(scale)
+
+    # If you change any other setting, delete the old checkpoint to retrain
+    name = f"edsr_x{scale}_epochs{config['epochs']}"
+    if config["pretrained"]:
+        name += "_pretrained"
+
+    save_path = os.path.join(CHECKPOINT_DIR, name + ".pth")
+    best_path = os.path.join(CHECKPOINT_DIR, name + "_best.pth")
+
+    if os.path.exists(best_path):
+        print("Loading trained EDSR model:", best_path)
+        model.load_state_dict(torch.load(best_path, map_location=device, weights_only=True))
+        model.eval()
+        return model, 0.0
+
+    os.makedirs(CHECKPOINT_DIR, exist_ok=True)
+
+    if config["pretrained"]:
+        load_pretrained(model)
+
+    # The last 10 training images are used for validation. Use val set for testing so kept separate
+    pairs = get_image_pairs("data/DIV2K_train_HR", "data/DIV2K_train_LR_x8")
+
+    train_set = EDSRDataset(
+        pairs[:-10],
+        scale=scale,
+        downscale=downscale,
+        patch_size=config["lr_patch_size"] * scale,
+        train=True,
+        repeat=config["repeat"],
+    )
+    test_set = EDSRDataset(pairs[-10:], scale=scale, downscale=downscale, train=False)
+
+    # x16 patches have 4x the pixels of x8 ones, so halve the batch size
+    loader_train = DataLoader(train_set, batch_size=config["batch_size"] // downscale, shuffle=True)
+    loader_test = DataLoader(test_set, batch_size=1)
+
+    trainer = Trainer(
+        model,
+        loader_train,
+        loader_test,
+        device,
+        epochs=config["epochs"],
+        learning_rate=config["lr"],
+        decay_epochs=config["decay_epochs"],
+        save_path=save_path,
+    )
+
+    print("\n-----------------------------------")
+    print("Training EDSR")
+    print("Scale:", scale)
+    print("Config:", config)
+    print("-----------------------------------")
+
+    start_time = time.time()
+
+    # Same training loop as the repo's main.py
+    while not trainer.terminate():
+        trainer.train()
+        trainer.test()
+
+    training_time = time.time() - start_time
+    print(f"EDSR training time: {training_time:.1f}s")
+
+    # Save the training curve, then use the model with the best validation PSNR
+    pd.DataFrame(trainer.log).to_csv(os.path.join(CHECKPOINT_DIR, name + "_log.csv"), index=False)
+
+    model.load_state_dict(torch.load(best_path, map_location=device, weights_only=True))
+    model.eval()
+
+    return model, training_time
+
+
+def run_edsr(hr, lr, model):
+    print("HR shape:", hr.shape)
+    print("LR shape:", lr.shape)
+
+    lr_tensor = torch.from_numpy(lr).float().unsqueeze(0).to(device)
+
+    with torch.no_grad():
+        sr = model(lr_tensor)
+
+    sr = sr.squeeze(0).clamp(0, 1).cpu().numpy()
+
+    print("SR shape:", sr.shape)
+
+    # Evaluation
+    psnr, ssim, lpips_score = evaluate(
+        hr.transpose(1, 2, 0),
+        sr.transpose(1, 2, 0)
+    )
+
+    print("\nEDSR Super-Resolution Results")
+    print("PSNR:", psnr)
+    print("SSIM:", ssim)
+    print("LPIPS:", lpips_score)
+
+    return sr, psnr, ssim, lpips_score

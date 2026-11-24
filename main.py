@@ -11,17 +11,18 @@ import pandas as pd
 from utils.dataset import get_image_pairs, load_pair, crop_pair
 from utils.common_utils import np_to_pil, get_noisy_image, downsample_image
 
-from dip import run_dip
-from inr import run_inr
+from run_dip import run_dip
+from run_inr import run_inr
+from run_edsr import train_edsr, run_edsr
 
 
 parser = argparse.ArgumentParser()
 parser.add_argument(
     "--method",
     type=str,
-    choices=["dip", "inr", "both"],
+    choices=["dip", "inr", "edsr", "all"],
     required=True,
-    help="Method to run"
+    help="Method to run ('all' = dip + inr + edsr)"
 )
 
 parser.add_argument(
@@ -48,7 +49,10 @@ parser.add_argument(
 
 args = parser.parse_args()
 
-methods = ["dip", "inr"] if args.method == "both" else [args.method]
+if args.method == "all":
+    methods = ["dip", "inr", "edsr"]
+else:
+    methods = [args.method]
 downscale = args.downscale
 scale = 8 * downscale
 
@@ -69,7 +73,7 @@ selected_noise_levels = (
     else {args.noise: noise_levels[args.noise]}
 )
 
-selected_pairs = pairs[:1]
+selected_pairs = pairs[:10]
 
 # seed = random.randint(0, 2**32 - 1)
 seed = 42
@@ -116,6 +120,20 @@ for method in methods:
             # {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
         ]
 
+    elif method == "edsr":
+
+        # EDSR is trained once on DIV2K train (on clean images), then tested.
+        # One epoch uses each training image `repeat` times, as a random patch.
+        experiments = [
+            # Fine-tuned from the official x4 EDSR weights
+            {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
+             "lr_patch_size": 32, "repeat": 8, "pretrained": True},
+
+            # Trained from scratch
+            # {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
+            #  "lr_patch_size": 32, "repeat": 8, "pretrained": False},
+        ]
+
 
     # Unique folder for each run
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -134,7 +152,7 @@ for method in methods:
     # Save experiment configuration
     config_data = {
         "dataset": "DIV2K",
-        "scale": 8,
+        "scale": scale,
         "method": method,
         "seed": seed,
         "number_of_images": len(selected_pairs),
@@ -166,6 +184,14 @@ for method in methods:
         for key in run_groups:
             run_groups[key].sort()
 
+    # EDSR: train (or load) one model per experiment before testing
+    if method == "edsr":
+
+        edsr_models = []
+
+        for config in experiments:
+            edsr_models.append(train_edsr(config, downscale=downscale, seed=seed))
+
 
     for image_index, (hr_path, lr_path) in enumerate(selected_pairs):
 
@@ -187,6 +213,9 @@ for method in methods:
 
         np_to_pil(hr).save(os.path.join(images_dir, f"{image_name}_hr.png"))
         np_to_pil(lr).save(os.path.join(images_dir, f"{image_name}_lr.png"))
+
+        # Seed the noise per image, so every method gets exactly the same noisy image
+        np.random.seed(seed + image_index)
 
         for noise_name, sigma in selected_noise_levels.items():
 
@@ -314,6 +343,49 @@ for method in methods:
                         "Runtime_seconds": runtime
                     })
 
+            elif method == "edsr":
+
+                for config, (model, training_time) in zip(experiments, edsr_models):
+
+                    print("\n-----------------------------------")
+                    print("Running EDSR")
+                    print("Epochs:", config["epochs"])
+                    print("Pretrained:", config["pretrained"])
+                    print("Noise condition:", noise_name)
+                    print("-----------------------------------")
+
+                    start_time = time.time()
+
+                    sr, psnr, ssim, lpips_score = run_edsr(hr, noisy_lr, model)
+
+                    runtime = time.time() - start_time
+
+                    image_filename = (
+                        f"{image_name}_"
+                        f"{noise_name}_"
+                        f"epochs{config['epochs']}_"
+                        f"pretrained{config['pretrained']}.png"
+                    )
+
+                    np_to_pil(sr).save(os.path.join(images_dir, image_filename))
+
+                    results.append({
+                        "Image": image_name,
+                        "Noise_Level": noise_name,
+                        "Noise_Std": sigma,
+                        "Epochs": config["epochs"],
+                        "Learning_Rate": config["lr"],
+                        "Pretrained": config["pretrained"],
+                        "Seed": seed,
+                        "scale": scale,
+                        "crop_size": args.crop_size,
+                        "PSNR": psnr,
+                        "SSIM": ssim,
+                        "LPIPS": lpips_score,
+                        "Runtime_seconds": runtime,
+                        "Training_Time_seconds": training_time,
+                    })
+
         # Save results after each image
         df = pd.DataFrame(results)
 
@@ -325,8 +397,10 @@ for method in methods:
 
     if method == "dip":
         group_columns = ["Noise_Level", "Iterations", "Learning_Rate", "Noise_Std"]
-    else:
+    elif method == "inr":
         group_columns = ["Noise_Level", "Iterations", "Learning_Rate", "Hidden_Features", "Hidden_Layers", "Noise_Std"]
+    else:
+        group_columns = ["Noise_Level", "Epochs", "Learning_Rate", "Pretrained", "Noise_Std"]
 
     summary = df.groupby(group_columns)[
         ["PSNR", "SSIM", "LPIPS", "Runtime_seconds"]

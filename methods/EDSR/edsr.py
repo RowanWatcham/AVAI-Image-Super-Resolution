@@ -1,3 +1,7 @@
+# From EDSR-PyTorch: src/model/edsr.py
+# https://github.com/sanghyun-son/EDSR-PyTorch
+
+
 from . import common
 
 import torch.nn as nn

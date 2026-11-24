@@ -1,4 +1,3 @@
-
 import torch
 
 from methods.INR.siren import Siren, get_pixel_grid

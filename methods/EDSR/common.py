@@ -1,3 +1,6 @@
+# From EDSR-PyTorch: src/model/common.py
+# https://github.com/sanghyun-son/EDSR-PyTorch
+
 import math
 
 import torch
