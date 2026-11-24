@@ -89,8 +89,8 @@ for method in methods:
 
             # Iteration experiments
             {"iterations": 1000, "lr": 0.01, "noise": 0.03},
-            {"iterations": 2000, "lr": 0.01, "noise": 0.03},
-            {"iterations": 4000, "lr": 0.01, "noise": 0.03},
+            # {"iterations": 2000, "lr": 0.01, "noise": 0.03},
+            # {"iterations": 4000, "lr": 0.01, "noise": 0.03},
 
             # Input regularisation noise experiments
             # {"iterations": 2000, "lr": 0.01, "noise": 0.0},
@@ -108,8 +108,8 @@ for method in methods:
 
             # Iteration experiments
             {"iterations": 1000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
-            {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
-            {"iterations": 4000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
+            # {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
+            # {"iterations": 4000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
 
             # Hidden feature experiments
             # {"iterations": 2000, "lr": 0.0001, "hidden_features": 128, "hidden_layers": 3},

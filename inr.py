@@ -1,8 +1,5 @@
 
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
-import numpy as np
 
 from methods.INR.siren import Siren, get_pixel_grid
 from utils.evaluation import evaluate
@@ -44,11 +41,8 @@ def run_inr(
     lr_pixels = lr_pixels * 2 - 1
 
     # LR image as (1, 3, h, w) for the downsample loss
-    lr_image = lr_pixels.view(1, lr_height, lr_width, 3).permute(0, 3, 1, 2)
-
     lr_coords = lr_coords.to(device)
     lr_pixels = lr_pixels.to(device)
-    lr_image = lr_image.to(device)
     hr_coords = hr_coords.to(device)
 
     # Initialise SIREN
