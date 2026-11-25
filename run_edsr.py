@@ -67,10 +67,13 @@ def train_edsr(config, downscale=1, seed=42):
 
     model = build_edsr(scale)
 
-    # If you change any other setting, delete the old checkpoint to retrain
     name = f"edsr_x{scale}_epochs{config['epochs']}"
     if config["pretrained"]:
         name += "_pretrained"
+    if config["pretrained"] and downscale > 1:
+        name += "_fromx8"
+    if config["train_noise"]:
+        name += "_noise"
 
     save_path = os.path.join(CHECKPOINT_DIR, name + ".pth")
     best_path = os.path.join(CHECKPOINT_DIR, name + "_best.pth")
@@ -83,7 +86,13 @@ def train_edsr(config, downscale=1, seed=42):
 
     os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
-    if config["pretrained"]:
+    if config["pretrained"] and downscale > 1:
+        # x16: start from our trained x8 model (with the same settings), so
+        # only the last upsampling stage is new. Trains the x8 model if needed.
+        model_x8, _ = train_edsr(config, downscale=1, seed=seed)
+        model.load_state_dict(model_x8.state_dict(), strict=False)
+        print("Initialised x16 model from the trained x8 model")
+    elif config["pretrained"]:
         load_pretrained(model)
 
     # The last 10 training images are used for validation. Use val set for testing so kept separate
@@ -96,8 +105,15 @@ def train_edsr(config, downscale=1, seed=42):
         patch_size=config["lr_patch_size"] * scale,
         train=True,
         repeat=config["repeat"],
+        noise_levels=config["train_noise"],
     )
-    test_set = EDSRDataset(pairs[-10:], scale=scale, downscale=downscale, train=False)
+    test_set = EDSRDataset(
+        pairs[-10:],
+        scale=scale,
+        downscale=downscale,
+        train=False,
+        noise_levels=config["train_noise"],
+    )
 
     # x16 patches have 4x the pixels of x8 ones, so halve the batch size
     loader_train = DataLoader(train_set, batch_size=config["batch_size"] // downscale, shuffle=True)

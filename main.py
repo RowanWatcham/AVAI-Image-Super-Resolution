@@ -16,73 +16,66 @@ from run_inr import run_inr
 from run_edsr import train_edsr, run_edsr
 
 
-parser = argparse.ArgumentParser()
-parser.add_argument(
-    "--method",
-    type=str,
-    choices=["dip", "inr", "edsr", "all"],
-    required=True,
-    help="Method to run ('all' = dip + inr + edsr)"
-)
+HR_DIR = "data/DIV2K_valid_HR"
+LR_DIR = "data/DIV2K_valid_LR_x8"
 
-parser.add_argument(
-    "--noise",
-    type=str,
-    choices=["clean", "low", "high", "all"],
-    default="clean",
-    help="Noise condition"
-)
-
-parser.add_argument(
-    "--downscale",
-    type=int,
-    choices=[1, 2],
-    default=1,
-    help="Additional downscaling factor"
-)
-parser.add_argument(
-    "--crop-size",
-    type=int,
-    default=0,
-    help="Crop size (0 means use full image)"
-)
-
-args = parser.parse_args()
-
-if args.method == "all":
-    methods = ["dip", "inr", "edsr"]
-else:
-    methods = [args.method]
-downscale = args.downscale
-scale = 8 * downscale
-
-
-hr_dir = "data/DIV2K_valid_HR"
-lr_dir = "data/DIV2K_valid_LR_x8"
-
-pairs = get_image_pairs(hr_dir, lr_dir, scale=8)
-
-noise_levels = {
+# Standard deviation of the Gaussian noise added to the LR image
+NOISE_LEVELS = {
     "clean": 0.0,
     "low": 0.01,
-    "high": 0.05
+    "medium": 0.025,
+    "high": 0.05,
+    "very_high": 0.1
 }
 
-selected_noise_levels = (
-    noise_levels if args.noise == "all"
-    else {args.noise: noise_levels[args.noise]}
-)
 
-selected_pairs = pairs[:10]
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--method",
+        type=str,
+        choices=["dip", "inr", "edsr", "all"],
+        required=True,
+        help="Method to run ('all' = dip + inr + edsr)"
+    )
+    parser.add_argument(
+        "--noise",
+        type=str,
+        choices=["clean", "low", "medium", "high", "very_high", "all"],
+        default="clean",
+        help="Noise condition"
+    )
+    parser.add_argument(
+        "--downscale",
+        type=int,
+        choices=[1, 2],
+        default=1,
+        help="Additional downscaling factor"
+    )
+    parser.add_argument(
+        "--crop-size",
+        type=int,
+        default=0,
+        help="Crop size (0 means use full image)"
+    )
+    parser.add_argument(
+        "--num-images",
+        type=int,
+        default=20,
+        help="The number of images used"
+    )
+    parser.add_argument(
+            "--seed",
+            type=int,
+            default=42,
+            help="Random seed used"
+        )
 
-# seed = random.randint(0, 2**32 - 1)
-seed = 42
-np.random.seed(seed)
+    return parser.parse_args()
 
 
-for method in methods:
-
-    # Experiment configurations
+def get_experiments(method, best_params):
+    # Experiment configurations for each method
     if method == "dip":
 
         experiments = [
@@ -92,7 +85,7 @@ for method in methods:
             # {"iterations": 2000, "lr": 0.02,  "noise": 0.03},
 
             # Iteration experiments
-            {"iterations": 1000, "lr": 0.01, "noise": 0.03},
+            # {"iterations": 1000, "lr": 0.01, "noise": 0.03},
             # {"iterations": 2000, "lr": 0.01, "noise": 0.03},
             # {"iterations": 4000, "lr": 0.01, "noise": 0.03},
 
@@ -101,6 +94,13 @@ for method in methods:
             # {"iterations": 2000, "lr": 0.01, "noise": 0.03},
             # {"iterations": 2000, "lr": 0.01, "noise": 0.05},
         ]
+
+        if best_params:
+            # One run, saving the iteration counts that were best at each noise level
+            experiments = [
+                {"iterations": n, "lr": best_params["dip"]["lr"], "noise": best_params["dip"]["reg_noise"]}
+                for n in sorted(set(best_params["dip"]["iterations"].values()))
+            ]
 
     elif method == "inr":
 
@@ -111,7 +111,7 @@ for method in methods:
             # {"iterations": 2000, "lr": 0.0005,  "hidden_features": 256, "hidden_layers": 3},
 
             # Iteration experiments
-            {"iterations": 1000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
+            # {"iterations": 1000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
             # {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
             # {"iterations": 4000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
 
@@ -120,20 +120,264 @@ for method in methods:
             # {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
         ]
 
+        if best_params:
+            experiments = [
+                {"iterations": best_params["inr"]["iterations"], "lr": best_params["inr"]["lr"],
+                 "hidden_features": best_params["inr"]["hidden_features"], "hidden_layers": 3}
+            ]
+
     elif method == "edsr":
 
-        # EDSR is trained once on DIV2K train (on clean images), then tested.
-        # One epoch uses each training image `repeat` times, as a random patch.
         experiments = [
-            # Fine-tuned from the official x4 EDSR weights
+            # Fine-tuned from the official x4 EDSR weights, on clean images
             {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
-             "lr_patch_size": 32, "repeat": 8, "pretrained": True},
+             "lr_patch_size": 32, "repeat": 8, "pretrained": True, "train_noise": []},
+
+            # Same as above, with noise added to the training inputs
+            {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
+             "lr_patch_size": 32, "repeat": 8, "pretrained": True,
+             "train_noise": list(NOISE_LEVELS.values())},
 
             # Trained from scratch
             # {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
-            #  "lr_patch_size": 32, "repeat": 8, "pretrained": False},
+            #  "lr_patch_size": 32, "repeat": 8, "pretrained": False, "train_noise": []},
         ]
 
+    return experiments
+
+
+def group_dip_experiments(experiments):
+    # Group DIP experiments by learning rate and input noise.
+    # Different iteration counts share one optimisation run, makes testing much faster.
+    run_groups = {}
+
+    for config in experiments:
+        key = (config["lr"], config["noise"])
+
+        if key not in run_groups:
+            run_groups[key] = []
+
+        if config["iterations"] not in run_groups[key]:
+            run_groups[key].append(config["iterations"])
+
+    for key in run_groups:
+        run_groups[key].sort()
+
+    return run_groups
+
+
+def load_test_image(hr_path, lr_path, downscale, crop_size):
+    # Load HR and LR images
+    hr, lr = load_pair(hr_path, lr_path)
+
+    # For x16, downscale the x8 LR image by a further 2
+    if downscale > 1:
+        lr_pil = np_to_pil(lr)
+        lr_pil = downsample_image(lr_pil, factor=downscale)
+        lr = np.array(lr_pil).astype("float32") / 255.0
+        lr = lr.transpose(2, 0, 1)
+
+    return crop_pair(hr, lr, crop_size, 8 * downscale)
+
+
+def make_row(info, settings, psnr, ssim, lpips_score, runtime, **extra):
+    # One row of the results table: the image and noise, the method's
+    # settings, then the metrics
+    return {
+        "Image": info["image_name"],
+        "Noise_Level": info["noise_name"],
+        "Noise_Std": info["sigma"],
+        **settings,
+        "Seed": info["seed"],
+        "scale": info["scale"],
+        "crop_size": info["crop_size"],
+        "PSNR": psnr,
+        "SSIM": ssim,
+        "LPIPS": lpips_score,
+        "Runtime_seconds": runtime,
+        **extra,
+    }
+
+
+def run_dip_experiments(hr, noisy_lr, run_groups, info, images_dir):
+    rows = []
+
+    for (learning_rate, noise_std), checkpoints in run_groups.items():
+
+        print("\n-----------------------------------")
+        print("Running DIP")
+        print("Learning rate:", learning_rate)
+        print("Noise condition:", info["noise_name"])
+        print("Noise standard deviation:", info["sigma"])
+        print("Checkpoints:", checkpoints)
+        print("-----------------------------------")
+
+        checkpoint_results = run_dip(
+            hr,
+            noisy_lr,
+            num_iter=max(checkpoints),
+            learning_rate=learning_rate,
+            reg_noise_std=noise_std,
+            seed=info["seed"],
+            checkpoint_iterations=checkpoints
+        )
+
+        for iteration in checkpoints:
+
+            result = checkpoint_results[iteration]
+
+            image_filename = (
+                f"{info['image_name']}_"
+                f"{info['noise_name']}_"
+                f"iter{iteration}_"
+                f"lr{learning_rate}_"
+                f"noise{noise_std}.png"
+            )
+
+            np_to_pil(result["sr"]).save(os.path.join(images_dir, image_filename))
+
+            settings = {
+                "Iterations": iteration,
+                "Learning_Rate": learning_rate,
+                "Reg_Noise_Std": noise_std,
+            }
+
+            rows.append(make_row(
+                info, settings, result["psnr"], result["ssim"], result["lpips"], result["time"]
+            ))
+
+    return rows
+
+
+def run_inr_experiments(hr, noisy_lr, experiments, info, images_dir):
+    rows = []
+
+    for config in experiments:
+
+        iterations = config["iterations"]
+        learning_rate = config["lr"]
+        hidden_features = config["hidden_features"]
+        hidden_layers = config["hidden_layers"]
+
+        print("\n-----------------------------------")
+        print("Running INR")
+        print("Iterations:", iterations)
+        print("Learning rate:", learning_rate)
+        print("Hidden features:", hidden_features)
+        print("Hidden layers:", hidden_layers)
+        print("Noise condition:", info["noise_name"])
+        print("-----------------------------------")
+
+        start_time = time.time()
+
+        sr, psnr, ssim, lpips_score = run_inr(
+            hr,
+            noisy_lr,
+            num_iter=iterations,
+            learning_rate=learning_rate,
+            hidden_features=hidden_features,
+            hidden_layers=hidden_layers,
+            seed=info["seed"]
+        )
+
+        runtime = time.time() - start_time
+
+        image_filename = (
+            f"{info['image_name']}_"
+            f"{info['noise_name']}_"
+            f"iter{iterations}_"
+            f"lr{learning_rate}_"
+            f"features{hidden_features}_"
+            f"layers{hidden_layers}.png"
+        )
+
+        np_to_pil(sr).save(os.path.join(images_dir, image_filename))
+
+        settings = {
+            "Iterations": iterations,
+            "Learning_Rate": learning_rate,
+            "Hidden_Features": hidden_features,
+            "Hidden_Layers": hidden_layers,
+        }
+
+        rows.append(make_row(info, settings, psnr, ssim, lpips_score, runtime))
+
+    return rows
+
+
+def run_edsr_experiments(hr, noisy_lr, experiments, edsr_models, info, images_dir):
+    rows = []
+
+    for config, (model, training_time) in zip(experiments, edsr_models):
+
+        print("\n-----------------------------------")
+        print("Running EDSR")
+        print("Epochs:", config["epochs"])
+        print("Pretrained:", config["pretrained"])
+        print("Noise-trained:", bool(config["train_noise"]))
+        print("Noise condition:", info["noise_name"])
+        print("-----------------------------------")
+
+        start_time = time.time()
+
+        sr, psnr, ssim, lpips_score = run_edsr(hr, noisy_lr, model)
+
+        runtime = time.time() - start_time
+
+        image_filename = (
+            f"{info['image_name']}_"
+            f"{info['noise_name']}_"
+            f"epochs{config['epochs']}_"
+            f"pretrained{config['pretrained']}_"
+            f"noisetrained{bool(config['train_noise'])}.png"
+        )
+
+        np_to_pil(sr).save(os.path.join(images_dir, image_filename))
+
+        settings = {
+            "Epochs": config["epochs"],
+            "Learning_Rate": config["lr"],
+            "Pretrained": config["pretrained"],
+            "Train_Noise": bool(config["train_noise"]),
+        }
+
+        rows.append(make_row(
+            info, settings, psnr, ssim, lpips_score, runtime,
+            Training_Time_seconds=training_time
+        ))
+
+    return rows
+
+
+def save_summary(results, method, metrics_dir):
+    # Calculate average results
+    df = pd.DataFrame(results)
+
+    if method == "dip":
+        group_columns = ["Noise_Level", "Iterations", "Learning_Rate", "Noise_Std"]
+    elif method == "inr":
+        group_columns = ["Noise_Level", "Iterations", "Learning_Rate", "Hidden_Features", "Hidden_Layers", "Noise_Std"]
+    else:
+        group_columns = ["Noise_Level", "Epochs", "Learning_Rate", "Pretrained", "Train_Noise", "Noise_Std"]
+
+    summary = df.groupby(group_columns)[
+        ["PSNR", "SSIM", "LPIPS", "Runtime_seconds"]
+    ].agg(["mean", "std"])
+
+    summary.to_csv(os.path.join(metrics_dir, f"{method}_summary.csv"))
+
+    print("\n===================================")
+    print(f"{method.upper()} EXPERIMENT SUMMARY")
+    print("===================================")
+
+    print(summary)
+
+
+def run_method(method, args, selected_pairs, selected_noise_levels, best_params, seed):
+    downscale = args.downscale
+    scale = 8 * downscale
+
+    experiments = get_experiments(method, best_params)
 
     # Unique folder for each run
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -147,7 +391,6 @@ for method in methods:
 
     print("Method:", method.upper())
     print("Experiment folder:", run_dir)
-
 
     # Save experiment configuration
     config_data = {
@@ -163,35 +406,14 @@ for method in methods:
     with open(os.path.join(run_dir, "config.json"), "w") as f:
         json.dump(config_data, f, indent=4)
 
-
-    results = []
-
-    # DIP: group experiments by learning rate and input noise.
-    # Different iteration counts share one optimisation run.
     if method == "dip":
-
-        run_groups = {}
-
-        for config in experiments:
-            key = (config["lr"], config["noise"])
-
-            if key not in run_groups:
-                run_groups[key] = []
-
-            if config["iterations"] not in run_groups[key]:
-                run_groups[key].append(config["iterations"])
-
-        for key in run_groups:
-            run_groups[key].sort()
+        run_groups = group_dip_experiments(experiments)
 
     # EDSR: train (or load) one model per experiment before testing
     if method == "edsr":
+        edsr_models = [train_edsr(config, downscale=downscale, seed=seed) for config in experiments]
 
-        edsr_models = []
-
-        for config in experiments:
-            edsr_models.append(train_edsr(config, downscale=downscale, seed=seed))
-
+    results = []
 
     for image_index, (hr_path, lr_path) in enumerate(selected_pairs):
 
@@ -200,16 +422,7 @@ for method in methods:
         print(f"\nProcessing image {image_index + 1}/{len(selected_pairs)}")
         print("Image:", image_name)
 
-        # Load HR and LR images
-        hr, lr = load_pair(hr_path, lr_path)
-
-        if downscale > 1:
-            lr_pil = np_to_pil(lr)
-            lr_pil = downsample_image(lr_pil, factor=downscale)
-            lr = np.array(lr_pil).astype("float32") / 255.0
-            lr = lr.transpose(2, 0, 1)
-
-        hr, lr = crop_pair(hr, lr, args.crop_size, scale)
+        hr, lr = load_test_image(hr_path, lr_path, downscale, args.crop_size)
 
         np_to_pil(hr).save(os.path.join(images_dir, f"{image_name}_hr.png"))
         np_to_pil(lr).save(os.path.join(images_dir, f"{image_name}_lr.png"))
@@ -224,194 +437,58 @@ for method in methods:
             else:
                 _, noisy_lr = get_noisy_image(lr, sigma)
 
+            info = {
+                "image_name": image_name,
+                "noise_name": noise_name,
+                "sigma": sigma,
+                "seed": seed,
+                "scale": scale,
+                "crop_size": args.crop_size,
+            }
+
             if method == "dip":
-
-                for (learning_rate, noise_std), checkpoints in run_groups.items():
-
-                    max_iterations = max(checkpoints)
-
-                    print("\n-----------------------------------")
-                    print("Running DIP")
-                    print("Learning rate:", learning_rate)
-                    print("Noise condition:", noise_name)
-                    print("Noise standard deviation:", sigma)
-                    print("Checkpoints:", checkpoints)
-                    print("-----------------------------------")
-
-                    checkpoint_results = run_dip(
-                        hr,
-                        noisy_lr,
-                        num_iter=max_iterations,
-                        learning_rate=learning_rate,
-                        reg_noise_std=noise_std,
-                        seed=seed,
-                        checkpoint_iterations=checkpoints
-                    )
-
-                    for iteration in checkpoints:
-
-                        result = checkpoint_results[iteration]
-
-                        sr = result["sr"]
-                        psnr = result["psnr"]
-                        ssim = result["ssim"]
-                        lpips_score = result["lpips"]
-                        checkpoint_time = result["time"]
-
-                        image_filename = (
-                            f"{image_name}_"
-                            f"{noise_name}_"
-                            f"iter{iteration}_"
-                            f"lr{learning_rate}_"
-                            f"noise{noise_std}.png"
-                        )
-
-                        np_to_pil(sr).save(os.path.join(images_dir, image_filename))
-
-                        results.append({
-                            "Image": image_name,
-                            "Noise_Level": noise_name,
-                            "Noise_Std": sigma,
-                            "Iterations": iteration,
-                            "Learning_Rate": learning_rate,
-                            "Seed": seed,
-                            "scale": scale,
-                            "crop_size": args.crop_size,
-                            "PSNR": psnr,
-                            "SSIM": ssim,
-                            "LPIPS": lpips_score,
-                            "Runtime_seconds": checkpoint_time,
-                        })
-
+                results += run_dip_experiments(hr, noisy_lr, run_groups, info, images_dir)
             elif method == "inr":
-
-                for config in experiments:
-
-                    iterations = config["iterations"]
-                    learning_rate = config["lr"]
-                    hidden_features = config["hidden_features"]
-                    hidden_layers = config["hidden_layers"]
-
-                    print("\n-----------------------------------")
-                    print("Running INR")
-                    print("Iterations:", iterations)
-                    print("Learning rate:", learning_rate)
-                    print("Hidden features:", hidden_features)
-                    print("Hidden layers:", hidden_layers)
-                    print("Noise condition:", noise_name)
-                    print("-----------------------------------")
-
-                    start_time = time.time()
-
-                    sr, psnr, ssim, lpips_score = run_inr(
-                        hr,
-                        noisy_lr,
-                        num_iter=iterations,
-                        learning_rate=learning_rate,
-                        hidden_features=hidden_features,
-                        hidden_layers=hidden_layers,
-                        seed=seed
-                    )
-
-                    runtime = time.time() - start_time
-
-                    image_filename = (
-                        f"{image_name}_"
-                        f"{noise_name}_"
-                        f"iter{iterations}_"
-                        f"lr{learning_rate}_"
-                        f"features{hidden_features}_"
-                        f"layers{hidden_layers}.png"
-                    )
-
-                    np_to_pil(sr).save(os.path.join(images_dir, image_filename))
-
-                    results.append({
-                        "Image": image_name,
-                        "Noise_Level": noise_name,
-                        "Noise_Std": sigma,
-                        "Iterations": iterations,
-                        "Learning_Rate": learning_rate,
-                        "Hidden_Features": hidden_features,
-                        "Hidden_Layers": hidden_layers,
-                        "Seed": seed,
-                        "scale": scale,
-                        "crop_size": args.crop_size,
-                        "PSNR": psnr,
-                        "SSIM": ssim,
-                        "LPIPS": lpips_score,
-                        "Runtime_seconds": runtime
-                    })
-
+                results += run_inr_experiments(hr, noisy_lr, experiments, info, images_dir)
             elif method == "edsr":
-
-                for config, (model, training_time) in zip(experiments, edsr_models):
-
-                    print("\n-----------------------------------")
-                    print("Running EDSR")
-                    print("Epochs:", config["epochs"])
-                    print("Pretrained:", config["pretrained"])
-                    print("Noise condition:", noise_name)
-                    print("-----------------------------------")
-
-                    start_time = time.time()
-
-                    sr, psnr, ssim, lpips_score = run_edsr(hr, noisy_lr, model)
-
-                    runtime = time.time() - start_time
-
-                    image_filename = (
-                        f"{image_name}_"
-                        f"{noise_name}_"
-                        f"epochs{config['epochs']}_"
-                        f"pretrained{config['pretrained']}.png"
-                    )
-
-                    np_to_pil(sr).save(os.path.join(images_dir, image_filename))
-
-                    results.append({
-                        "Image": image_name,
-                        "Noise_Level": noise_name,
-                        "Noise_Std": sigma,
-                        "Epochs": config["epochs"],
-                        "Learning_Rate": config["lr"],
-                        "Pretrained": config["pretrained"],
-                        "Seed": seed,
-                        "scale": scale,
-                        "crop_size": args.crop_size,
-                        "PSNR": psnr,
-                        "SSIM": ssim,
-                        "LPIPS": lpips_score,
-                        "Runtime_seconds": runtime,
-                        "Training_Time_seconds": training_time,
-                    })
+                results += run_edsr_experiments(hr, noisy_lr, experiments, edsr_models, info, images_dir)
 
         # Save results after each image
-        df = pd.DataFrame(results)
+        pd.DataFrame(results).to_csv(os.path.join(metrics_dir, f"{method}_results.csv"), index=False)
 
-        df.to_csv(os.path.join(metrics_dir, f"{method}_results.csv"), index=False)
-
-
-    # Calculate average results
-    df = pd.DataFrame(results)
-
-    if method == "dip":
-        group_columns = ["Noise_Level", "Iterations", "Learning_Rate", "Noise_Std"]
-    elif method == "inr":
-        group_columns = ["Noise_Level", "Iterations", "Learning_Rate", "Hidden_Features", "Hidden_Layers", "Noise_Std"]
-    else:
-        group_columns = ["Noise_Level", "Epochs", "Learning_Rate", "Pretrained", "Noise_Std"]
-
-    summary = df.groupby(group_columns)[
-        ["PSNR", "SSIM", "LPIPS", "Runtime_seconds"]
-    ].agg(["mean", "std"])
-
-    summary.to_csv(os.path.join(metrics_dir, f"{method}_summary.csv"))
-
-    print("\n===================================")
-    print(f"{method.upper()} EXPERIMENT SUMMARY")
-    print("===================================")
-
-    print(summary)
+    save_summary(results, method, metrics_dir)
 
     print("\nResults saved in:", run_dir)
+
+
+def main():
+    args = parse_args()
+
+    if args.method == "all":
+        methods = ["dip", "inr", "edsr"]
+    else:
+        methods = [args.method]
+
+    pairs = get_image_pairs(HR_DIR, LR_DIR, scale=8)
+    selected_pairs = pairs[:args.num_images]
+
+    selected_noise_levels = (
+        NOISE_LEVELS if args.noise == "all"
+        else {args.noise: NOISE_LEVELS[args.noise]}
+    )
+
+    np.random.seed(args.seed)
+
+    best_params = None
+
+    if os.path.exists("results/best_params.json"):
+        with open("results/best_params.json") as f:
+            best_params = json.load(f)
+        print("Using the best DIP/INR settings from results/best_params.json")
+
+    for method in methods:
+        run_method(method, args, selected_pairs, selected_noise_levels, best_params, args.seed)
+
+
+if __name__ == "__main__":
+    main()
