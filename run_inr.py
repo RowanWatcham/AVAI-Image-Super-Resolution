@@ -1,4 +1,5 @@
 import torch
+import torch.nn.functional as F
 
 from methods.INR.siren import Siren, get_pixel_grid
 from utils.evaluation import evaluate
@@ -30,19 +31,12 @@ def run_inr(
     print("HR shape:", hr.shape)
     print("LR shape:", lr.shape)
 
-    # Pixel-centre coordinates, so LR and HR grids are aligned
-    lr_coords = get_pixel_grid(lr_height, lr_width)
-    hr_coords = get_pixel_grid(height, width)
+    # Pixel-centre coordinates of the HR image
+    hr_coords = get_pixel_grid(height, width).to(device)
 
-    # Convert LR pixels to tensor and normalise to [-1, 1]
-    lr_pixels = torch.from_numpy(lr.transpose(1, 2, 0).reshape(-1, 3)).float()
-
-    lr_pixels = lr_pixels * 2 - 1
-
-    # LR image as (1, 3, h, w) for the downsample loss
-    lr_coords = lr_coords.to(device)
-    lr_pixels = lr_pixels.to(device)
-    hr_coords = hr_coords.to(device)
+    # LR image as (1, 3, h, w) for the downsample loss, normalised to [-1, 1]
+    lr_tensor = torch.from_numpy(lr).float().unsqueeze(0).to(device)
+    lr_tensor = lr_tensor * 2 - 1
 
     # Initialise SIREN
     siren = Siren(
@@ -57,9 +51,20 @@ def run_inr(
 
     # Training
     for iteration in range(num_iter):
-        # Fit LR pixels directly at LR coordinates
-        model_output, _ = siren(lr_coords)
-        loss = ((model_output - lr_pixels) ** 2).mean()
+        # Render the HR image, downsample it to LR and compare with the LR image
+        # Fitting the LR pixels directly only interpolates between them
+        model_output, _ = siren(hr_coords)
+        out = model_output.view(height, width, 3).permute(2, 0, 1).unsqueeze(0)
+
+        out_lr = F.interpolate(
+            out,
+            size=(lr_height, lr_width),
+            mode='bicubic',
+            align_corners=False,
+            antialias=True
+        )
+
+        loss = ((out_lr - lr_tensor) ** 2).mean()
 
         optimizer.zero_grad()
         loss.backward()

@@ -17,6 +17,11 @@ class EDSRDataset(Dataset):
         self.repeat = repeat if train else 1
         self.noise_levels = noise_levels
 
+        # Noise-trained validation: every image is scored at every noise level,
+        # so the validation PSNR doesn't change with random noise draws
+        if not train and noise_levels:
+            self.repeat = len(noise_levels)
+
         # Load all images into memory once to improve efficiency
         # Means the PNG images don't have to be read every time
         self.images = []
@@ -26,7 +31,9 @@ class EDSRDataset(Dataset):
             lr = Image.open(lr_path).convert("RGB")
 
             # For x16, downscale the x8 LR image by a further 2
+            # (trimmed to an even size first, so the LR image stays aligned with the HR one)
             if downscale > 1:
+                lr = lr.crop((0, 0, lr.width - lr.width % downscale, lr.height - lr.height % downscale))
                 lr = lr.resize((lr.width // downscale, lr.height // downscale), Image.BICUBIC)
 
             hr = np.array(hr)
@@ -52,10 +59,18 @@ class EDSRDataset(Dataset):
         # HWC uint8 -> CHW float tensors in [0, 1]
         lr, hr = np2Tensor(lr, hr, rgb_range=1)
 
-        # Noise-trained model: add Gaussian noise of a randomly chosen level to
-        # the LR input (the same kind of noise main.py adds at test time)
-        if self.noise_levels:
+        # Noise-trained model: add Gaussian noise to the LR input (the same kind
+        # of noise main.py adds at test time)
+        if self.noise_levels and self.train:
+            # Training: a randomly chosen level each time
             sigma = random.choice(self.noise_levels)
             lr = (lr + torch.randn_like(lr) * sigma).clamp(0, 1)
+
+        elif self.noise_levels:
+            # Validation: a fixed level and fixed noise for each index, so every
+            # epoch is scored on exactly the same noisy images
+            sigma = self.noise_levels[index // len(self.images)]
+            generator = torch.Generator().manual_seed(index)
+            lr = (lr + torch.randn(lr.shape, generator=generator) * sigma).clamp(0, 1)
 
         return lr, hr

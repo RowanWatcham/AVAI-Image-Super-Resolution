@@ -65,11 +65,11 @@ def parse_args():
         help="The number of images used"
     )
     parser.add_argument(
-            "--seed",
-            type=int,
-            default=42,
-            help="Random seed used"
-        )
+        "--seed",
+        type=int,
+        default=42,
+        help="Random seed used"
+    )
 
     return parser.parse_args()
 
@@ -121,9 +121,11 @@ def get_experiments(method, best_params):
         ]
 
         if best_params:
+            # The iteration counts that were best at each noise level
             experiments = [
-                {"iterations": best_params["inr"]["iterations"], "lr": best_params["inr"]["lr"],
+                {"iterations": n, "lr": best_params["inr"]["lr"],
                  "hidden_features": best_params["inr"]["hidden_features"], "hidden_layers": 3}
+                for n in sorted(set(best_params["inr"]["iterations"].values()))
             ]
 
     elif method == "edsr":
@@ -143,6 +145,7 @@ def get_experiments(method, best_params):
             #  "lr_patch_size": 32, "repeat": 8, "pretrained": False, "train_noise": []},
         ]
 
+    print(experiments)
     return experiments
 
 
@@ -172,6 +175,11 @@ def load_test_image(hr_path, lr_path, downscale, crop_size):
 
     # For x16, downscale the x8 LR image by a further 2
     if downscale > 1:
+        # Trim the LR image to an even size first. Otherwise odd sizes (e.g. 255 -> 127)
+        # resize by slightly more than 2, shifting the x16 LR image relative to the HR one
+        _, lr_height, lr_width = lr.shape
+        lr = lr[:, :lr_height - lr_height % downscale, :lr_width - lr_width % downscale]
+
         lr_pil = np_to_pil(lr)
         lr_pil = downsample_image(lr_pil, factor=downscale)
         lr = np.array(lr_pil).astype("float32") / 255.0
@@ -427,10 +435,11 @@ def run_method(method, args, selected_pairs, selected_noise_levels, best_params,
         np_to_pil(hr).save(os.path.join(images_dir, f"{image_name}_hr.png"))
         np_to_pil(lr).save(os.path.join(images_dir, f"{image_name}_lr.png"))
 
-        # Seed the noise per image, so every method gets exactly the same noisy image
-        np.random.seed(seed + image_index)
-
         for noise_name, sigma in selected_noise_levels.items():
+
+            # Seed the noise per image and noise level, so every method gets exactly the
+            # same noisy image, whichever noise levels are run
+            np.random.seed(seed + 1000 * image_index + list(NOISE_LEVELS).index(noise_name))
 
             if sigma == 0:
                 noisy_lr = lr
@@ -447,9 +456,19 @@ def run_method(method, args, selected_pairs, selected_noise_levels, best_params,
             }
 
             if method == "dip":
-                results += run_dip_experiments(hr, noisy_lr, run_groups, info, images_dir)
+                groups = run_groups
+                if best_params:
+                    # Only run DIP to the iteration count tune.py chose for this noise level
+                    # (same result as a checkpoint of a longer run, but much faster)
+                    groups = {key: [best_params["dip"]["iterations"][f"{sigma:g}"]] for key in run_groups}
+                results += run_dip_experiments(hr, noisy_lr, groups, info, images_dir)
             elif method == "inr":
-                results += run_inr_experiments(hr, noisy_lr, experiments, info, images_dir)
+                inr_experiments = experiments
+                if best_params:
+                    # Only run INR with the iteration count tune.py chose for this noise level
+                    iterations = best_params["inr"]["iterations"][f"{sigma:g}"]
+                    inr_experiments = [dict(experiments[0], iterations=iterations)]
+                results += run_inr_experiments(hr, noisy_lr, inr_experiments, info, images_dir)
             elif method == "edsr":
                 results += run_edsr_experiments(hr, noisy_lr, experiments, edsr_models, info, images_dir)
 
