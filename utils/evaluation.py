@@ -4,9 +4,16 @@ SSIM, and LPIPS are required to be employed.
 """
 
 from skimage.metrics import (
-peak_signal_noise_ratio,
+    peak_signal_noise_ratio,
     structural_similarity
 )
+
+import warnings
+
+# lpips loads AlexNet with torchvision's deprecated 'pretrained' argument
+warnings.filterwarnings("ignore", message=".*'pretrained' is deprecated.*", category=UserWarning)
+warnings.filterwarnings("ignore", message=".*Arguments other than a weight enum.*", category=UserWarning)
+
 import lpips
 import torch
 

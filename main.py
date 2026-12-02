@@ -17,7 +17,7 @@ from utils.common_utils import np_to_pil, get_noisy_image, downsample_image
 
 from run_dip import run_dip
 from run_inr import run_inr
-from run_edsr import train_edsr, run_edsr
+from run_edsr import train_edsr, run_edsr, load_checkpoint
 
 
 # Gaussian noise added to the LR image
@@ -56,7 +56,7 @@ def parse_args():
     parser.add_argument(
         "--crop-size",
         type=int,
-        default=0,
+        default=256,
         help="Crop size (0 means use full image)"
     )
     parser.add_argument(
@@ -76,6 +76,13 @@ def parse_args():
         type=str,
         default="data",
         help="Folder containing the DIV2K HR and LR image folders"
+    )
+    parser.add_argument(
+        "--checkpoint",
+        type=str,
+        default=None,
+        help="EDSR only: test this saved model instead of training "
+             "(a filename containing '_noise' is treated as the noise-trained model)"
     )
 
     return parser.parse_args()
@@ -156,9 +163,9 @@ def get_experiments(method, best_params):
              "lr_patch_size": 32, "repeat": 8, "pretrained": True, "train_noise": []},
 
             # Same as above, with noise added to the training inputs
-            {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
-             "lr_patch_size": 32, "repeat": 8, "pretrained": True,
-             "train_noise": list(NOISE_LEVELS.values())},
+            # {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
+            #  "lr_patch_size": 32, "repeat": 8, "pretrained": True,
+            #  "train_noise": list(NOISE_LEVELS.values())},
 
             # Trained from scratch
             # {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
@@ -408,6 +415,17 @@ def run_method(method, args, selected_pairs, selected_noise_levels, best_params,
 
     experiments = get_experiments(method, best_params)
 
+    # EDSR: test a saved checkpoint, using the settings of the experiment it came from
+    if method == "edsr" and args.checkpoint:
+        noise_trained = "_noise" in os.path.basename(args.checkpoint)
+        matching = [config for config in experiments if bool(config["train_noise"]) == noise_trained]
+        if matching:
+            experiments = matching[:1]
+        else:
+            # No matching experiment listed, so copy the first one and correct its noise setting
+            train_noise = list(NOISE_LEVELS.values()) if noise_trained else []
+            experiments = [dict(experiments[0], train_noise=train_noise)]
+
     # Unique folder for each run
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run_dir = os.path.join("results", method.upper(), f"run_{run_id}")
@@ -429,14 +447,17 @@ def run_method(method, args, selected_pairs, selected_noise_levels, best_params,
         "seed": seed,
         "number_of_images": len(selected_pairs),
         "noise_levels": selected_noise_levels,
-        "experiments": experiments
+        "experiments": experiments,
+        "checkpoint": args.checkpoint if method == "edsr" else None
     }
 
     with open(os.path.join(run_dir, "config.json"), "w") as f:
         json.dump(config_data, f, indent=4)
 
     # EDSR: train (or load) one model per experiment before testing
-    if method == "edsr":
+    if method == "edsr" and args.checkpoint:
+        edsr_models = [(load_checkpoint(args.checkpoint, scale), 0.0)]
+    elif method == "edsr":
         edsr_models = [train_edsr(config, downscale=downscale, seed=seed, data_dir=args.data_dir) for config in experiments]
 
     results = []

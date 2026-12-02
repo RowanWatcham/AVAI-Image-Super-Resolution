@@ -26,7 +26,9 @@ class EDSRDataset(Dataset):
         # Means the PNG images don't have to be read every time
         self.images = []
 
-        for hr_path, lr_path in pairs:
+        print(f"Loading {'training' if train else 'validation'}images into memory...")
+
+        for i, (hr_path, lr_path) in enumerate(pairs):
             hr = Image.open(hr_path).convert("RGB")
             lr = Image.open(lr_path).convert("RGB")
 
@@ -43,6 +45,9 @@ class EDSRDataset(Dataset):
             hr = hr[:lr.shape[0] * scale, :lr.shape[1] * scale]
 
             self.images.append((lr, hr))
+
+            if (i + 1) % 50 == 0 or i + 1 == len(pairs):
+                print(f"Loaded {i + 1}/{len(pairs)} {'training' if train else 'validation'} images...")
 
     def __len__(self):
         # Each image is used 'repeat' times per epoch

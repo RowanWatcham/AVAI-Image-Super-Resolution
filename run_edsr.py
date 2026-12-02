@@ -37,6 +37,17 @@ def build_edsr(scale):
     return EDSR(args).to(device)
 
 
+def load_checkpoint(path, scale):
+    # Load a saved EDSR checkpoint for testing, without training
+    model = build_edsr(scale)
+    model.load_state_dict(torch.load(path, map_location=device, weights_only=True))
+    model.eval()
+
+    print("Loaded EDSR checkpoint:", path)
+
+    return model
+
+
 def load_pretrained(model):
     # Start from the x4 model and fine-tune it for x8. Everything except the extra upsampling stage(s) is copied over
     if not os.path.exists(PRETRAINED_PATH):
