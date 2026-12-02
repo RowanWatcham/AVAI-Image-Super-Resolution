@@ -58,7 +58,7 @@ def load_pretrained(model):
     print("Loaded pretrained weights:", PRETRAINED_PATH)
 
 
-def train_edsr(config, downscale=1, seed=42):
+def train_edsr(config, downscale=1, seed=42, data_dir="data"):
     # Train EDSR on DIV2K train, or load it if it has already been trained
     scale = 8 * downscale # For setting either x8 or x16
 
@@ -98,13 +98,16 @@ def train_edsr(config, downscale=1, seed=42):
     if config["pretrained"] and downscale > 1:
         # x16: start from the trained x8 model (with the same settings)
         # Trains the x8 model if needed
-        model_x8, _ = train_edsr(config, downscale=1, seed=seed)
+        model_x8, _ = train_edsr(config, downscale=1, seed=seed, data_dir=data_dir)
         model.load_state_dict(model_x8.state_dict(), strict=False)
         print("Initialised x16 model from the trained x8 model")
     elif config["pretrained"]:
         load_pretrained(model)
 
-    pairs = get_image_pairs("data/DIV2K_train_HR", "data/DIV2K_train_LR_x8")
+    pairs = get_image_pairs(
+        os.path.join(data_dir, "DIV2K_train_HR"),
+        os.path.join(data_dir, "DIV2K_train_LR_x8")
+    )
 
     train_set = EDSRDataset(
         pairs[:-10], # The last 10 training images are used for validation.

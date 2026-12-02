@@ -20,9 +20,6 @@ from run_inr import run_inr
 from run_edsr import train_edsr, run_edsr
 
 
-HR_DIR = "data/DIV2K_valid_HR"
-LR_DIR = "data/DIV2K_valid_LR_x8"
-
 # Gaussian noise added to the LR image
 NOISE_LEVELS = {
     "clean": 0.0,
@@ -73,6 +70,12 @@ def parse_args():
         type=int,
         default=42,
         help="Random seed to use"
+    )
+    parser.add_argument(
+        "--data-dir",
+        type=str,
+        default="data",
+        help="Folder containing the DIV2K HR and LR image folders"
     )
 
     return parser.parse_args()
@@ -432,12 +435,9 @@ def run_method(method, args, selected_pairs, selected_noise_levels, best_params,
     with open(os.path.join(run_dir, "config.json"), "w") as f:
         json.dump(config_data, f, indent=4)
 
-    if method == "dip":
-        run_groups = group_dip_experiments(experiments)
-
     # EDSR: train (or load) one model per experiment before testing
     if method == "edsr":
-        edsr_models = [train_edsr(config, downscale=downscale, seed=seed) for config in experiments]
+        edsr_models = [train_edsr(config, downscale=downscale, seed=seed, data_dir=args.data_dir) for config in experiments]
 
     results = []
 
@@ -503,7 +503,19 @@ def main():
     else:
         methods = [args.method]
 
-    pairs = get_image_pairs(HR_DIR, LR_DIR, scale=8)
+    hr_dir = os.path.join(args.data_dir, "DIV2K_valid_HR")
+    lr_dir = os.path.join(args.data_dir, "DIV2K_valid_LR_x8")
+
+    # Check the dataset is where main.py expects it
+    for directory in (hr_dir, lr_dir):
+        if not os.path.isdir(directory):
+            raise FileNotFoundError(f"Data folder not found: {os.path.abspath(directory)}")
+
+    pairs = get_image_pairs(hr_dir, lr_dir, scale=8)
+
+    if not pairs:
+        raise FileNotFoundError(f"No matching HR/LR image pairs found in {hr_dir} and {lr_dir}")
+
     selected_pairs = pairs[:args.num_images]
 
     selected_noise_levels = (
