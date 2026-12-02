@@ -1,0 +1,12 @@
+{
+    "epochs": 20,
+    "lr": 0.0001,
+    "decay_epochs": [
+        10
+    ],
+    "batch_size": 16,
+    "lr_patch_size": 32,
+    "repeat": 8,
+    "pretrained": true,
+    "train_noise": []
+}

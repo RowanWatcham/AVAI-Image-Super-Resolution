@@ -56,7 +56,7 @@ def parse_args():
     parser.add_argument(
         "--crop-size",
         type=int,
-        default=256,
+        default=0,
         help="Crop size (0 means use full image)"
     )
     parser.add_argument(
@@ -81,7 +81,7 @@ def parse_args():
         "--checkpoint",
         type=str,
         default=None,
-        help="EDSR only: test this saved model instead of training "
+        help="EDSR only: test the specified saved model instead of training "
              "(a filename containing '_noise' is treated as the noise-trained model)"
     )
 

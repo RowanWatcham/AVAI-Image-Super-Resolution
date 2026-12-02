@@ -14,7 +14,8 @@ DIV2K_valid_HR/      DIV2K_valid_LR_x8/    (testing)
 ## Usage
 
 ```bash
-python main.py --method edsr --noise all --num-images 10 --data-dir data
+python main.py --method edsr --noise all --num-images 10 --data-dir <data>                 # trains ×8 clean + noise
+python main.py --method edsr --noise all --num-images 10 --data-dir <data> --downscale 2   # trains ×16 from those ×8 models
 ```
 
 | Argument | Default | Description |
