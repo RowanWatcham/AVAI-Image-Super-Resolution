@@ -20,13 +20,12 @@ device = torch.device(
 
 # Official EDSR baseline x4 weights, from the URL table in the repo's edsr.py.
 PRETRAINED_URL = "https://cv.snu.ac.kr/research/EDSR/models/edsr_baseline_x4-6b446fab.pt"
-PRETRAINED_PATH = "results/EDSR/pretrained/edsr_baseline_x4-6b446fab.pt"
+PRETRAINED_PATH = "methods/EDSR/pretrained/edsr_baseline_x4-6b446fab.pt"
 
-CHECKPOINT_DIR = "results/EDSR/checkpoints"
+CHECKPOINT_DIR = "methods/EDSR/checkpoints"
 
 
 def build_edsr(scale):
-    # EDSR baseline (16 residual blocks, 64 features) from the repo
     args = SimpleNamespace(
         n_resblocks=16,
         n_feats=64,
@@ -35,7 +34,6 @@ def build_edsr(scale):
         n_colors=3,
         res_scale=1,
     )
-
     return EDSR(args).to(device)
 
 
@@ -49,7 +47,7 @@ def load_pretrained(model):
     state_dict = torch.load(PRETRAINED_PATH, map_location=device, weights_only=True)
 
     # Official model was trained on pixel values in [0, 255]
-    # I use [0, 1] to fit the rest of the codebase
+    # I use [0, 1] to match the rest of the codebase
     for name in state_dict:
         if name.endswith("bias"):
             state_dict[name] = state_dict[name] / 255
@@ -61,11 +59,10 @@ def load_pretrained(model):
 
 
 def train_edsr(config, downscale=1, seed=42):
-    # Train EDSR on DIV2K train, or load it if it has already been trained.
-    scale = 8 * downscale
+    # Train EDSR on DIV2K train, or load it if it has already been trained
+    scale = 8 * downscale # For setting either x8 or x16
 
     torch.manual_seed(seed)
-
     model = build_edsr(scale)
 
     name = f"edsr_x{scale}_epochs{config['epochs']}"
@@ -81,8 +78,7 @@ def train_edsr(config, downscale=1, seed=42):
     log_path = os.path.join(CHECKPOINT_DIR, name + "_log.csv")
     config_path = os.path.join(CHECKPOINT_DIR, name + "_config.json")
 
-    # Only reuse a model if training finished (the log is saved at the end) and,
-    # if its config was saved, with the same settings as this config
+    # Only reuse a model if training finished and ituses the same settings
     finished = os.path.exists(best_path) and os.path.exists(log_path)
 
     if finished and os.path.exists(config_path):
@@ -100,19 +96,18 @@ def train_edsr(config, downscale=1, seed=42):
     os.makedirs(CHECKPOINT_DIR, exist_ok=True)
 
     if config["pretrained"] and downscale > 1:
-        # x16: start from the trained x8 model (with the same settings), so
-        # only the last upsampling stage is new. Trains the x8 model if needed.
+        # x16: start from the trained x8 model (with the same settings)
+        # Trains the x8 model if needed
         model_x8, _ = train_edsr(config, downscale=1, seed=seed)
         model.load_state_dict(model_x8.state_dict(), strict=False)
         print("Initialised x16 model from the trained x8 model")
     elif config["pretrained"]:
         load_pretrained(model)
 
-    # The last 10 training images are used for validation. Use val set for testing so kept separate
     pairs = get_image_pairs("data/DIV2K_train_HR", "data/DIV2K_train_LR_x8")
 
     train_set = EDSRDataset(
-        pairs[:-10],
+        pairs[:-10], # The last 10 training images are used for validation.
         scale=scale,
         downscale=downscale,
         patch_size=config["lr_patch_size"] * scale,
@@ -128,7 +123,7 @@ def train_edsr(config, downscale=1, seed=42):
         noise_levels=config["train_noise"],
     )
 
-    # x16 patches have 4x the pixels of x8 ones, so halve the batch size
+    # Reduce the batch size for x16 training to avoid memory issues
     loader_train = DataLoader(train_set, batch_size=config["batch_size"] // downscale, shuffle=True)
     loader_test = DataLoader(test_set, batch_size=1)
 

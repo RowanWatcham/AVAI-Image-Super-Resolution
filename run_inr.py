@@ -1,4 +1,5 @@
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
 from methods.INR.siren import Siren, get_pixel_grid
@@ -21,7 +22,6 @@ def run_inr(
 ):
     # Set random seed
     torch.manual_seed(seed)
-
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
@@ -47,15 +47,18 @@ def run_inr(
         outermost_linear=True
     ).to(device)
 
+    mse = nn.MSELoss()
     optimizer = torch.optim.Adam(lr=learning_rate, params=siren.parameters())
 
     # Training
-    for iteration in range(num_iter):
-        # Render the HR image, downsample it to LR and compare with the LR image
-        # Fitting the LR pixels directly only interpolates between them
+    for iteration in range(1, num_iter + 1):
+
+        optimizer.zero_grad(set_to_none=True)
+
         model_output, _ = siren(hr_coords)
         out = model_output.view(height, width, 3).permute(2, 0, 1).unsqueeze(0)
 
+        # Downsample the HR output to LR size using bicubic interpolation
         out_lr = F.interpolate(
             out,
             size=(lr_height, lr_width),
@@ -64,14 +67,15 @@ def run_inr(
             antialias=True
         )
 
-        loss = ((out_lr - lr_tensor) ** 2).mean()
+        # Calculate loss
+        loss = mse(out_lr, lr_tensor)
 
-        optimizer.zero_grad()
         loss.backward()
         optimizer.step()
 
+        # Print training progress
         if iteration % 100 == 0:
-            print("Iteration:", iteration, "Loss:", loss.item())
+            print(f"Iteration: {iteration}, Loss: {loss.item():.6f}")
 
     # Query HR coordinates
     siren.eval()

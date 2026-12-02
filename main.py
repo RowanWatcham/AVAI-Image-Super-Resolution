@@ -1,10 +1,14 @@
+"""
+    This file initiates the experiments for DIP, INR and EDSR on the DIV2K validation set.
+    It allows for different noise levels, downscaling factors, and crop sizes to be specified.
+    The results are saved in structured formats -> Takes up most of the code in main.py.
+"""
 
 import os
 import time
 import json
 import argparse
 from datetime import datetime
-import random
 import numpy as np
 import pandas as pd
 
@@ -19,7 +23,7 @@ from run_edsr import train_edsr, run_edsr
 HR_DIR = "data/DIV2K_valid_HR"
 LR_DIR = "data/DIV2K_valid_LR_x8"
 
-# Standard deviation of the Gaussian noise added to the LR image
+# Gaussian noise added to the LR image
 NOISE_LEVELS = {
     "clean": 0.0,
     "low": 0.01,
@@ -62,18 +66,21 @@ def parse_args():
         "--num-images",
         type=int,
         default=20,
-        help="The number of images used"
+        help="The number of images to use"
     )
     parser.add_argument(
         "--seed",
         type=int,
         default=42,
-        help="Random seed used"
+        help="Random seed to use"
     )
 
     return parser.parse_args()
 
-
+"""
+    As there are a lot of parameters, with some overlapping, I decided not to add arguments for each of them, 
+    but instead to define a set of experiments for each method.
+"""
 def get_experiments(method, best_params):
     # Experiment configurations for each method
     if method == "dip":
@@ -101,6 +108,11 @@ def get_experiments(method, best_params):
                 {"iterations": n, "lr": best_params["dip"]["lr"], "noise": best_params["dip"]["reg_noise"]}
                 for n in sorted(set(best_params["dip"]["iterations"].values()))
             ]
+        else:
+            # Default settings for DIP
+            experiments = [
+                {"iterations": 2000, "lr": 0.01, "noise": 0.03},
+            ]
 
     elif method == "inr":
 
@@ -126,6 +138,11 @@ def get_experiments(method, best_params):
                 {"iterations": n, "lr": best_params["inr"]["lr"],
                  "hidden_features": best_params["inr"]["hidden_features"], "hidden_layers": 3}
                 for n in sorted(set(best_params["inr"]["iterations"].values()))
+            ]
+        else:
+            # Default settings for INR
+            experiments = [
+                {"iterations": 2000, "lr": 0.0001, "hidden_features": 256, "hidden_layers": 3},
             ]
 
     elif method == "edsr":
@@ -189,8 +206,7 @@ def load_test_image(hr_path, lr_path, downscale, crop_size):
 
 
 def make_row(info, settings, psnr, ssim, lpips_score, runtime, **extra):
-    # One row of the results table: the image and noise, the method's
-    # settings, then the metrics
+    # Results table row for a single image and noise level, with the settings used
     return {
         "Image": info["image_name"],
         "Noise_Level": info["noise_name"],
@@ -308,7 +324,9 @@ def run_inr_experiments(hr, noisy_lr, experiments, info, images_dir):
             "Hidden_Layers": hidden_layers,
         }
 
-        rows.append(make_row(info, settings, psnr, ssim, lpips_score, runtime))
+        rows.append(make_row(
+            info, settings, psnr, ssim, lpips_score, runtime
+        ))
 
     return rows
 
@@ -455,20 +473,17 @@ def run_method(method, args, selected_pairs, selected_noise_levels, best_params,
                 "crop_size": args.crop_size,
             }
 
+            # Use the best iteration count for this noise level, if tuned settings were loaded
+            noise_experiments = experiments
+            if best_params and method in ("dip", "inr"):
+                iterations = best_params[method]["iterations"][f"{sigma:g}"]
+                noise_experiments = [dict(experiments[0], iterations=iterations)]
+
             if method == "dip":
-                groups = run_groups
-                if best_params:
-                    # Only run DIP to the iteration count tune.py chose for this noise level
-                    # (same result as a checkpoint of a longer run, but much faster)
-                    groups = {key: [best_params["dip"]["iterations"][f"{sigma:g}"]] for key in run_groups}
+                groups = group_dip_experiments(noise_experiments)
                 results += run_dip_experiments(hr, noisy_lr, groups, info, images_dir)
             elif method == "inr":
-                inr_experiments = experiments
-                if best_params:
-                    # Only run INR with the iteration count tune.py chose for this noise level
-                    iterations = best_params["inr"]["iterations"][f"{sigma:g}"]
-                    inr_experiments = [dict(experiments[0], iterations=iterations)]
-                results += run_inr_experiments(hr, noisy_lr, inr_experiments, info, images_dir)
+                results += run_inr_experiments(hr, noisy_lr, noise_experiments, info, images_dir)
             elif method == "edsr":
                 results += run_edsr_experiments(hr, noisy_lr, experiments, edsr_models, info, images_dir)
 

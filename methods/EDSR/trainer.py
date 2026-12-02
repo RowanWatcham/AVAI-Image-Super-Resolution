@@ -4,8 +4,7 @@
 # Changed:
 #   - the original reads its settings from an argparse object and relies on the repo's utility.py.
 #   - removed multi-scale training, half precision, gradient clipping and saving the output images
-#   - PSNR is computed on [0, 1] images without shaving the border
-#   - each epoch's loss and PSNR are kept in self.log 
+#   - PSNR is computed on [0, 1] images
 
 import torch
 import torch.nn as nn

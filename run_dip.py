@@ -1,6 +1,4 @@
 import time
-import warnings
-
 import numpy as np
 import torch
 import torch.nn as nn
@@ -38,23 +36,20 @@ def run_dip(
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
 
-    # Use float32 NumPy arrays so dtypes match the (float32) network
     hr = np.asarray(hr, dtype=np.float32)
     lr = np.asarray(lr, dtype=np.float32)
-
     height, width = hr.shape[1:]
 
     print("HR shape:", hr.shape)
     print("LR shape:", lr.shape)
 
-    # The network input noise must have dimensions divisible by 32
-    # (num_scales=5 -> 2**5). The output is cropped back to the HR size.
+    # The network input must have dimensions divisible by 32 (5 downsampling layers)
     input_height = ((height + 31) // 32) * 32
     input_width = ((width + 31) // 32) * 32
 
     input_depth = 32
 
-    # Initialise Skip Network (and move it to the same device as the data)
+    # Initialise Skip Network
     net = get_net(input_depth, 'skip', 'reflection',
                   skip_n33d=channels,
                   skip_n33u=channels,
@@ -79,7 +74,7 @@ def run_dip(
     mse = nn.MSELoss()
     optimizer = torch.optim.Adam(net.parameters(), lr=learning_rate)
 
-    # Checkpoints
+    # Checkpoints - Used to evaluate the model at different iterations in the same run
     checkpoint_iterations = sorted(set(checkpoint_iterations) | {num_iter})
 
     checkpoint_iterations = [
@@ -102,22 +97,17 @@ def run_dip(
 
         # Input noise regularisation
         if reg_noise_std > 0:
-            net_input = net_input_saved + (
-                torch.randn_like(net_input_saved) * reg_noise_std
-            )
+            net_input = net_input_saved + (torch.randn_like(net_input_saved) * reg_noise_std)
         else:
             net_input = net_input_saved
 
         # Generate HR reconstruction
         out = net(net_input)
 
-        # Loss in float32 for precision
-        out = out.float()
-
         # Remove padded pixels
         out = out[:, :, :height, :width]
 
-        # Downsample HR reconstruction to LR resolution.
+        # Downsample the HR output to LR size using bicubic interpolation
         out_lr = F.interpolate(
             out,
             size=lr_tensor.shape[-2:],
@@ -134,10 +124,7 @@ def run_dip(
 
         # Print training progress
         if iteration % 100 == 0:
-            print(
-                f"Iteration: {iteration}, "
-                f"Loss: {loss.item():.6f}"
-            )
+            print(f"Iteration: {iteration}, Loss: {loss.item():.6f}")
 
         # Save checkpoint reconstruction
         if iteration in checkpoint_iterations:
@@ -151,7 +138,7 @@ def run_dip(
                 checkpoint_out = net(net_input_saved).float()
                 checkpoint_out = checkpoint_out[:, :, :height, :width]
 
-            # Clip so the metrics see valid [0, 1] images
+            # Clip to [0,1] for the evaluation metrics
             checkpoint_outputs[iteration] = np.clip(torch_to_np(checkpoint_out), 0.0, 1.0)
 
     # Evaluate all checkpoints
