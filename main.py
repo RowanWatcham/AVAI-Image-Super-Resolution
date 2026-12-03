@@ -56,7 +56,7 @@ def parse_args():
     parser.add_argument(
         "--crop-size",
         type=int,
-        default=0,
+        default=256,
         help="Crop size (0 means use full image)"
     )
     parser.add_argument(
@@ -84,6 +84,13 @@ def parse_args():
         help="EDSR only: test the specified saved model instead of training "
              "(a filename containing '_noise' is treated as the noise-trained model)"
     )
+    parser.add_argument(
+        "--edsr-models",
+        type=str,
+        choices=["clean", "noise", "both"],
+        default="clean",
+        help="EDSR only: EDSR model(s) to train and test"
+    )
 
     return parser.parse_args()
 
@@ -91,7 +98,7 @@ def parse_args():
     As there are a lot of parameters, with some overlapping, I decided not to add arguments for each of them, 
     but instead to define a set of experiments for each method.
 """
-def get_experiments(method, best_params):
+def get_experiments(method, best_params, edsr_models="both"):
     # Experiment configurations for each method
     if method == "dip":
 
@@ -157,20 +164,22 @@ def get_experiments(method, best_params):
 
     elif method == "edsr":
 
-        experiments = [
-            # Fine-tuned from the official x4 EDSR weights, on clean images
-            {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
-             "lr_patch_size": 32, "repeat": 8, "pretrained": True, "train_noise": []},
+        # Fine-tuned from the official x4 EDSR weights, on clean images
+        clean = {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
+                 "lr_patch_size": 32, "repeat": 8, "pretrained": True, "train_noise": []}
 
-            # Same as above, with noise added to the training inputs
-            # {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
-            #  "lr_patch_size": 32, "repeat": 8, "pretrained": True,
-            #  "train_noise": list(NOISE_LEVELS.values())},
+        # Same as above, with noise added to the training inputs
+        noise = dict(clean, train_noise=list(NOISE_LEVELS.values()))
 
-            # Trained from scratch
-            # {"epochs": 20, "lr": 1e-4, "decay_epochs": [10], "batch_size": 16,
-            #  "lr_patch_size": 32, "repeat": 8, "pretrained": False, "train_noise": []},
-        ]
+        # Trained from scratch
+        # scratch = dict(clean, pretrained=False)
+
+        # Chosen with --edsr-models
+        experiments = {
+            "clean": [clean],
+            "noise": [noise],
+            "both": [clean, noise],
+        }[edsr_models]
 
     print(experiments)
     return experiments
@@ -413,7 +422,7 @@ def run_method(method, args, selected_pairs, selected_noise_levels, best_params,
     downscale = args.downscale
     scale = 8 * downscale
 
-    experiments = get_experiments(method, best_params)
+    experiments = get_experiments(method, best_params, args.edsr_models)
 
     # EDSR: test a saved checkpoint, using the settings of the experiment it came from
     if method == "edsr" and args.checkpoint:
@@ -548,10 +557,10 @@ def main():
 
     best_params = None
 
-    if os.path.exists("results/best_params.json"):
-        with open("results/best_params.json") as f:
+    if os.path.exists("best_params.json"):
+        with open("best_params.json") as f:
             best_params = json.load(f)
-        print("Using the best DIP/INR settings from results/best_params.json")
+        print("Using the best DIP/INR settings from best_params.json")
 
     for method in methods:
         run_method(method, args, selected_pairs, selected_noise_levels, best_params, args.seed)

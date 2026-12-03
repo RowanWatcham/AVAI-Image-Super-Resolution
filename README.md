@@ -14,8 +14,11 @@ DIV2K_valid_HR/      DIV2K_valid_LR_x8/    (testing)
 ## Usage
 
 ```bash
-python main.py --method edsr --noise all --num-images 10 --data-dir <data>                 # trains ×8 clean + noise
-python main.py --method edsr --noise all --num-images 10 --data-dir <data> --downscale 2   # trains ×16 from those ×8 models
+python main.py --method edsr --noise all --num-images 10 --data-dir <data>                  # trains edsr ×8 clean + noise
+python main.py --method edsr --noise all --num-images 10 --data-dir <data> --downscale 2    # trains edsr ×16 from those ×8 models
+
+python main.py --method all --edsr-models both --noise all \ 
+   --num-images 10 --data-dir <data>                                                   # trains all methods/models ×8 clean + noise
 ```
 
 | Argument | Default | Description |
@@ -28,6 +31,7 @@ python main.py --method edsr --noise all --num-images 10 --data-dir <data> --dow
 | `--seed` | `42` | Random seed (noise and DIP/INR initialisation) |
 | `--data-dir` | `data` | Folder containing the DIV2K folders |
 | `--checkpoint` | none | EDSR only: test this saved model instead of training |
+| `--edsr-models` | `both` | EDSR only: `clean`, `noise` (noise-trained) or `both` |
 
 ## How testing works
 
@@ -58,7 +62,7 @@ To test a specific checkpoint without training, pass `--checkpoint`:
 
 ```bash
 python main.py --method edsr --noise all --num-images 10 \
-  --checkpoint methods/EDSR/checkpoints/edsr_x8_epochs20_pretrained_noise_best.pth
+  --checkpoint methods/EDSR/checkpoints/edsr_x8_epochs20_pretrained_best.pth
 ```
 
 A filename containing `_noise` is recorded as the noise-trained model. Add `--downscale 2` for ×16 checkpoints.
